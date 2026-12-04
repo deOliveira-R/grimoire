@@ -151,11 +151,14 @@ Each contract is a versioned spec with fixtures, a mock of the other side and a 
 
 New rows go on top. A decision changes only by a new row that supersedes it.
 
-- D1–D20 date from 2026-10-14, D21–D27 from 2026-10-20, and D28–D47 from 2026-11-17 to 2026-12-03.
+- D1–D20 date from 2026-10-14, D21–D27 from 2026-10-20, and D28–D50 from 2026-11-17 to 2026-12-04.
 - **Settled** means Rodrigo has agreed. **Proposed** means the plan argues for it and it awaits his explicit yes.
 
 | # | Decision | Why | Status |
 | --- | --- | --- | --- |
+| D50 | Elsevier fetch: for every work, Harvester fetches the full PDF (Object Retrieval, `<eid>-main.pdf`) **always**, plus the article XML of whatever kind exists, recording the kind (`structured`, `raw`, `partial`, `metadata_only`, `none`). The PDF is fetched even when structured XML exists | the PDF is ground truth for evaluating, and possibly training, OCR and PDF → XML models (D35, R2 extraction); ~2–4 MB and 2 requests per work | Settled |
+| D49 | Elsevier inventory source: ScienceDirect's Article Metadata API (by ISSN and publication date, per year) lists what can be fetched. Scopus stays the source of catalog data (serial titles, source IDs, coverage) and citation counts. Works are keyed by the **unformatted** PII so the two join. Inventory always pages by cursor | ScienceDirect lists what the token can actually retrieve (PNE: 6,719 works vs Scopus's 6,462; 6,368 in both); ~2% of the prototype's keys were formatted old PIIs; offset paging on Scopus repeats and skips works | Settled |
+| D48 | The Elsevier adapter talks to the APIs with plain `requests` (same headers, same rate limit as the prototype); `elsapy` is dropped | removes a dependency that only wrapped HTTP calls and pinned `urllib3<2` | Settled |
 | D47 | At the pilot site the `slurm` runner uses `posix` staging. Only login nodes reach the network; compute nodes see only the shared filesystems. The dispatcher stages inputs, model weights and `.sif` images into a shared directory over SSH to a login node, and collects outputs the same way. Jobs make no network calls, so any LLM work (e.g. E3's context lines) runs from the server, not inside a job. The runner's submit backend is pluggable, so a REST submission API can replace SSH later without changing C4 | confirmed by the site 2026-12-03; slurmrestd isn't available, and the DOE HPC REST API currently needs a 12-hour token issued by hand | Settled |
 | D46 | Add milestone **S0 · Postgres trial**: run the ParadeDB image (pgvector + pg_search) on the NAS hardware and stand up a Postgres test harness for the suite, before S1 | the NAS CPU (Xeon E3 v1/v2) lacks AVX2, and some prebuilt Rust binaries assume it; D8 is still a proposal; 309 tests run on SQLite today | Proposed |
 | D45 | First Elsevier targets are Progress in Nuclear Energy (6,330 articles), Annals of Nuclear Energy (12,686) and Nuclear Engineering and Design (17,854), ~37k in all. Progress in Nuclear Energy is the S5 pilot journal | the journals Rodrigo uses most; PNE is small, spans scanned and modern years, and both prototype fixtures come from it. NSE (the old example) is not an Elsevier title | Settled (targets), Proposed (pilot) |
@@ -392,7 +395,7 @@ harvester/
   core/          config, rate limiter, retry, scheduler, staging, db, c1_client, file_server
   publishers/
     base.py      Publisher protocol: inventory(journal, year) · fetch(work) · probe()
-    elsevier/    client (elsapy), scopus_inventory, article_retrieval, xml_classify, probe
+    elsevier/    client (requests), sd_inventory, scopus_catalog, article_retrieval, xml_classify, probe
   roles/edge/    SFTP intake, package check, "what is ready?" endpoint
   cli.py         harvester inventory | fetch | deliver | probe --publisher <name> ...
 ```
@@ -401,8 +404,8 @@ Where the prototype's modules go:
 
 | Prototype module | Destination |
 | --- | --- |
-| `client.py` | rate limiter → `core/`; elsapy wrapper → `elsevier/` |
-| `harvest.py` (1,342 lines) | split into `cli.py`, `scopus_inventory` and `article_retrieval` |
+| `client.py` | rate limiter → `core/`; HTTP client → `elsevier/`, on plain `requests` (D48) |
+| `harvest.py` (1,342 lines) | split into `cli.py`, inventory (ScienceDirect, D49), Scopus catalog enrichment and `article_retrieval` |
 | `inventory.py` | schema → `core/db`, with `publisher_key` on every row; XML classification → `elsevier/xml_classify` |
 | `capabilities.py` | → `elsevier/probe`, behind a generic `harvester probe` command |
 | `epub_tei.py`, `tei_html.py`, bake-off outputs | **leave Harvester**: to the extraction service (D35) and Grimoire's parser test set |
@@ -412,6 +415,9 @@ Where the prototype's modules go:
 Elsevier comes first:
 
 - ScienceDirect and Scopus are one adapter, using the same API key and institutional token.
+- **Inventory** comes from ScienceDirect's Article Metadata API, per journal and year. Scopus supplies catalog data and citation counts (D49).
+- **Fetch** takes the full PDF for every work, plus the article XML of whatever kind exists, with the kind recorded (D50).
+- **Keys:** works are keyed by the unformatted PII (e.g. `S0149197002000987`), never the formatted form (`S0149-1970(02)00098-7`).
 - The May 2026 capability audit got HTTP 200 from every retrieval API (Scopus Search, Abstract, Serial Title, ScienceDirect Search, Article Metadata, Article Retrieval in XML, text, JSON, PDF and page PNG, Object Retrieval).
 - Hosting-permission and entitlement endpoints returned 403.
 
@@ -770,6 +776,8 @@ GROBID flattens equations: `∫_{Ec}^{∞} σ_R(E) dE/E` came out as `∞ Ec σ 
 The bake-off article and the modern prototype article seed both sets.
 
 **OCR baseline (measured 2026-04-21).** ocrmypdf + Tesseract read a 56-page 1982 NSE scan in 38 s (170 s CPU). Prose, title, authors and DOIs came out clean; Greek letters and math were mangled. Any OCR candidate must beat this baseline on equations.
+
+**Paired PDF and XML for every institutional article (D50).** Harvester always fetches the PDF beside whatever XML exists. Every work with structured XML is therefore a labelled pair for scoring OCR and body extractors on real pages, at no extra cost. Post-2000 articles with structured XML grow the parser and old-page test sets far beyond hand-checked pages.
 
 **PDF → structured XML model (*Exploration*, own repository).** Fine-tune an open vision-language model on recent page images paired with publisher XML, degraded to look like scans. Training rights are settled (D38). This starts only if every off-the-shelf tool falls short on the old-page set.
 
