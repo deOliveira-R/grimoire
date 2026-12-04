@@ -1,276 +1,444 @@
-# Grimoire v2 — Living Plan
+# Grimoire v2 — Plan
 
-> Exported from the living plan doc on 2026-10-21. The doc is the working copy; this file is a snapshot for the repo.
+> **This file is the single v2 plan.** It merges the living plan doc (snapshot of 2026-10-21) with every decision made since, through 2026-12-03. The external living doc is retired: edit this file, nowhere else. Site-specific facts (hostnames, endpoints, named policies) live in each site's own profile, outside the repo (§ Site profiles).
 
 ## Overview
 
 ### How to use this plan
 
-This plan replaces every plan made before 2026-10-14, including the post-v1 ranked backlog; v1 (Phases 0–7) is the shipped baseline. It is split into four regions, each in its own tab and each built around one interface contract, so the regions can be developed in parallel:
+v1 (Phases 0–7) is the shipped baseline, tagged at `80147e9`. v2 is split into four regions. Each is built around one or two interface contracts, so the regions can be developed in parallel:
 
-- **R1 · Harvester interface** — contract C1 only; Harvester itself is built elsewhere.
-- **R2 · Storage, RAG, cartography** — Grimoire's core, up to contract C2, the Retrieval API.
-- **R3 · LLM inquiry** — contract C3, one port to any LLM, direct or through a gateway.
-- **R4 · Runners** — contract C4, pushing batch work to local, HPC or cloud runners.
+- **R1 · Harvester interface:** contract C1. Harvester itself lives in its own repo (D33).
+- **R2 · Storage, retrieval, cartography:** Grimoire's core, up to contract C2, the Retrieval API.
+- **R3 · Model ports:** contract C3 (LLM port) and C5 (decision-model port).
+- **R4 · Runners:** contract C4, batch work on local, HPC CPU, HPC GPU or cloud runners.
 
-This Overview holds what spans regions: goals, scope, architecture, the contracts summary and shared conventions, decisions, roadmap, cross-region questions and risks.
+The rules:
 
 - **Decisions** change only by adding a row that supersedes the old one.
-- **Acceptance criteria** are oracle checks or conformance suites, written before the code.
-- **Schema changes** are reviewed table by table with Rodrigo as they are written.
-- Sections marked *Exploration* are hypotheses to test, not commitments.
+- **Acceptance criteria** are oracle checks, eval scores or conformance suites, written before the code.
+- **Schema changes** are reviewed table by table with Rodrigo as they are written (CLAUDE.md rule 5).
+- **Retrieval design is open.** New techniques, trained models, graph methods and extra layers are all in scope. The eval set decides what ships (D40).
+- **Sections marked *Exploration*** are hypotheses to test, not commitments.
+- **Every milestone carries a gate type:**
+  - `auto`: tests and evals decide.
+  - `human`: Rodrigo reviews and approves.
+  - `site`: needs probes or people at a deploying site.
+
+  Automated workflows stop at `human` and `site` gates.
 
 ### Context and goals
 
-Grimoire v2 turns a personal literature server (15.5k items) into the information layer for an institutional research-library RAG over roughly 0.5–1M papers, while still running on a personal NAS from the same code.
+Grimoire v2 turns a personal literature server (15.5k items) into the information layer for an institutional research-library RAG. The institutional corpus starts at **about 1.4M papers from Elsevier alone**, with more publishers to follow. The personal deployment keeps running on a NAS from the same code.
 
-**Where v1 stands (2026-10-14):** Phases 0–7 done, 309 tests passing, 15,547 items and 42 GB of files migrated from Zotero. The heavy compute has not run on the real library yet: 0 chunks, 0 embeddings, 2 GROBID TEI artifacts.
+**Where things stand (2026-12-03):**
+
+- **v1:** Phases 0–7 done, 309 tests passing, 15,547 items and 42 GB migrated from Zotero. The heavy compute has not run on the real library: 0 chunks, 0 embeddings, 2 GROBID TEI artifacts.
+- **Harvester prototype:** an earlier Elsevier harvester (`elsevier_access`, May 2026) exists. Its inventory lists 1,382,569 Elsevier articles across 72 journals:
+  - 99.6% have a DOI.
+  - About 220k are from before 2000.
+  - Only 2 have been downloaded; the rest is metadata.
+  - The site has an institutional TDM token with data-mining authority.
+- **Compute probed at the pilot site:**
+  - A CPU cluster and a GPU cluster (H200), both Slurm with Apptainer, sharing one home filesystem.
+  - A GPU workstation (DGX Spark) on a restricted network.
+  - An LLM gateway (LiteLLM) to Claude, GPT and OpenAI embedding models.
 
 **Two deployments, one codebase:**
 
 |  | Personal (NAS) | Institutional (intranet server) |
 | --- | --- | --- |
 | Owner | Rodrigo | the hosting institution's library |
-| Corpus | \~15k curated items (Zotero) | journal archives via publisher TDM APIs and SFTP pushes |
-| Scale | \~15k items, \~1M chunks | \~0.5–1M papers, \~30–50M chunks (estimate) |
-| Users | one | all staff on the intranet, no access control |
-| LLM access | Anthropic API | an LLM gateway (e.g. LiteLLM) to hosted and internal models |
-| Batch compute | local, or rented GPU | institutional HPC (Slurm), optionally AWS |
+| Corpus | ~15k curated items (Zotero) | publisher archives via TDM APIs and SFTP; ≥1.4M papers |
+| Scale | ~15k items, ~1M chunks | ~1.4M+ papers, ~60–70M chunks (estimate) |
+| Users | one | staff on the internal network, no access control |
+| LLM access | Anthropic API, direct | the site's LiteLLM gateway, Anthropic Messages format |
+| Batch compute | local, or rented GPU | HPC CPU and GPU clusters (Slurm), optionally AWS |
 | Clients | Claude Code | Claude Code, other MCP clients, a future chatbot |
 
-Neither deployment queries the other.
+Neither deployment queries the other, and no institutional content ever reaches the NAS (D37).
 
 **v2 must deliver:**
 
 1. Ingest at journal-archive scale from Harvester payloads, idempotently.
-2. Store literature at every granularity (full files through chunks) with full provenance from any retrieved unit back to the source file and page.
+2. Store literature at every granularity, with provenance from any retrieved unit back to the most specific anchor available (D29).
 3. Retrieval in three modes (raw, filtered, curated) over MCP, web UI and OPDS.
-4. Batch compute that runs unchanged on local, Slurm or AWS-style runners.
-5. A navigable map of the corpus (cartography layer) for routing and big-picture questions — *Exploration*.
-6. The v1 quality bars on dedup, metadata and recall, held at the new scale.
+4. Batch compute that runs unchanged on local, Slurm (CPU or GPU) or AWS-style runners.
+5. A navigable map of the corpus for routing and big-picture questions (*Exploration*).
+6. The v1 quality bars on dedup, metadata and recall, held at the new scale, measured by a domain retrieval eval (E0).
 
 ### Scope and non-goals
 
-Grimoire and Harvester are Rodrigo's personal open-source projects (MIT). Each site runs its own deployment; site-specific configuration and secrets stay with that site, not in the repo.
+Grimoire and Harvester are Rodrigo's personal open-source projects (MIT). Each site runs its own deployment; site configuration, secrets and site profiles stay with that site, never in the repo.
 
-**In Grimoire core:** everything generic — identification, dedup, parsing, chunking, embedding, indexing, storage, provenance, retrieval modes, the runner interface, MCP, web UI, OPDS, and extension points (payload sources, artifact kinds, runners, LLM provider).
+**In Grimoire core:** everything generic:
 
-**Outside the repo (per site):** deployment configuration and secrets, publisher credentials, query-layer clients such as chatbots, models trained on a site's resources, and HPC wrappers specific to one cluster.
+- identification, dedup, parsing orchestration, chunking, embedding, indexing, storage, provenance;
+- retrieval modes, the runner interface, the model ports;
+- MCP, web UI, OPDS;
+- extension points: payload sources, artifact kinds, runners, LLM and decision-model providers.
+
+**Outside the Grimoire repo:**
+
+- Harvester (its own repo, D33).
+- Per-site configuration, secrets, publisher credentials and site profiles.
+- Query-layer clients such as chatbots.
+- HPC wrappers specific to one cluster.
 
 **Non-goals for v2:**
 
-- Access control or multi-tenancy. Target sites serve non-restricted content inside one network; the NAS has one user.
-- Answer generation inside Grimoire. Grimoire returns evidence; the client (Claude or a chatbot) writes answers. Exception: map summaries for big-picture questions.
+- Access control or multi-tenancy. Each site serves content inside one network; the NAS has one user.
+- Any exposure outside the institution of publisher content or anything derived from it: text, chunks, vectors, or models trained on it (D37).
+- Answer generation inside Grimoire. Grimoire returns evidence; the client writes answers. Exception: map summaries for big-picture questions.
 - Federation between deployments.
-- Training an answering LLM. Training effort goes to retrieval (embeddings, reranker) and parsing.
-- A dedicated graph database or vector database, unless Postgres measurably fails a performance oracle.
-- Per-chunk LLM extraction across a large corpus (full Microsoft-style GraphRAG indexing).
-- Designing the query layer. Grimoire's scope ends at the Retrieval API (C2); Claude Code is the first consumer, and other clients are built later against the same contract.
+- Training an answering LLM. Training effort goes to retrieval (embedders, rerankers, decision models) and extraction.
+- A dedicated graph or vector database, unless Postgres measurably fails a performance oracle.
+- Per-chunk LLM extraction across the whole corpus (full GraphRAG indexing).
+- Designing the query layer. Scope ends at C2; Claude Code is the first consumer.
 
-**Baseline:** tag `80147e9` as the v1 baseline.
+### Architecture
 
-### Architecture overview
+Grimoire is the information layer. Harvester acquires, Grimoire stores and serves, and Grimoire reaches models and compute only through its ports:
 
-Grimoire is the information layer: R2 is its core, R3 and R4 are its ports to models and to compute, and the regions touch only through contracts C1–C4.
+```
+ publishers ──TDM API / SFTP──▶ Harvester (own repo, own DB, staging)
+                                    │  C1 · Payload API: announce; Grimoire pulls files by sha256
+                                    ▼
+ consumers ◀──C2 · Retrieval API── Grimoire ──▶ Postgres (pgvector, pg_search) + file store
+ (Claude Code via MCP,              │
+  later chatbots)                   ├── C3 · LLM port ──────▶ LiteLLM gateway | Anthropic API
+                                    ├── C5 · decision port ─▶ decision-model service
+                                    ├── extraction service (OCR, body, MathML; also a C4 job)
+                                    └── C4 · job contract ──▶ runners: local | slurm-cpu | slurm-gpu | aws-batch
+```
 
-*Diagram: v2 architecture · four regions, four contracts (see the living doc).*
-
-Harvester only talks to publishers and to C1; consumers only talk to C2. On the NAS there is no Harvester: local ingest paths build C1 manifests internally, and the runner and LLM provider are local choices.
+- **On the NAS** there is no Harvester. Local ingest paths build C1 manifests internally, the runner is `local`, and the LLM adapter points at the Anthropic API.
+- **On the institutional server:**
+  - Harvester runs beside Grimoire, plus an optional DMZ edge.
+  - The LLM adapter points at the site gateway.
+  - Batch work goes to the HPC clusters.
 
 ### Interface contracts at a glance
 
-Four contracts let the four regions be built in parallel; each is a versioned spec with fixtures and a mock, so either side can be developed and tested without the other.
+Each contract is a versioned spec with fixtures, a mock of the other side and a conformance suite.
 
 | Contract | Between | Transport | Spec lives in | Defined in |
 | --- | --- | --- | --- | --- |
-| C1 · Payload API | Harvester → Grimoire | HTTPS + JSON; Grimoire fetches files over HTTPS | `contracts/payload/v1/` (OpenAPI + JSON Schema) | R1 tab |
-| C2 · Retrieval API | Grimoire → any consumer (Claude Code first) | HTTPS + JSON; MCP tools are a thin adapter over it | `contracts/retrieval/v2/` (OpenAPI) | R2 tab |
-| C3 · LLM port | Grimoire code → LLM providers or gateways | in-process Python interface; adapters speak Anthropic or OpenAI-compatible HTTP | `src/grimoire/llm/port.py` + `contracts/llm/` (task schemas) | R3 tab |
-| C4 · Job contract | Grimoire dispatcher → runners → job containers | JobSpec / result JSON; OCI images run by Docker or Apptainer | `contracts/jobs/v1/` (JSON Schema) | R4 tab |
+| C1 · Payload API | Harvester → Grimoire | HTTPS + JSON; Grimoire fetches files over HTTPS | `contracts/payload/v1/` (OpenAPI + JSON Schema) | R1 |
+| C2 · Retrieval API | Grimoire → any consumer | HTTPS + JSON; MCP is a thin adapter | `contracts/retrieval/v2/` (OpenAPI) | R2 |
+| C3 · LLM port | Grimoire code → LLM providers or gateways | in-process Python interface; adapters speak Anthropic or OpenAI-compatible HTTP | `src/grimoire/llm/port.py` + `contracts/llm/` (task schemas) | R3 |
+| C4 · Job contract | Grimoire dispatcher → runners → job containers | JobSpec / result JSON; OCI images under Docker or Apptainer | `contracts/jobs/v1/` (JSON Schema) | R4 |
+| C5 · Decision port | Grimoire code → decision-model service | in-process Python interface; adapter speaks HTTP + JSON | `src/grimoire/decide/port.py` + `contracts/decide/` (task schemas) | R3 |
 
-The query layer (Claude Code, later chatbots and other clients) is out of scope beyond C2. Claude Code is the first consumer, through the MCP adapter.
+`contracts/` stays in the Grimoire repo and is published as a versioned package, `grimoire-contracts`: schemas, fixtures, mocks and conformance tests. Harvester pins a version of it (D33).
 
 ### Cross-cutting conventions
 
-Every contract follows the same rules, so a developer who learns one can read the others.
-
 | Topic | Convention |
 | --- | --- |
-| File identity | `sha256` of the bytes, lowercase hex; the same hash names the file in Grimoire's store, in manifests and in job inputs |
-| Record identity | Grimoire IDs are UUIDv7 (time-ordered); external IDs (DOI, PII, OpenAlex, publisher IDs) travel in an `identifiers` object, never as primary keys |
-| Idempotency | every write carries a client-chosen key (`payload_id`, `job_id`, `request_id`); repeating it with the same body returns the original result, with a different body returns `409` |
+| File identity | `sha256` of the bytes, lowercase hex; the same hash names the file in Grimoire's store, in manifests, in job inputs and in Harvester's staging |
+| Record identity | Grimoire IDs are UUIDv7. External IDs (DOI, PII, OpenAlex, publisher IDs) travel in an `identifiers` object, never as primary keys |
+| Idempotency | every write carries a client-chosen key (`payload_id`, `job_id`, `request_id`). Repeating it with the same body returns the original result; a different body returns `409` |
 | Time | RFC 3339 UTC timestamps (`2026-10-14T18:03:00Z`) |
-| Errors | one envelope everywhere: `{"error": {"code": "manifest_invalid", "message": "…", "details": {}, "request_id": "…"}}`; codes are stable strings, messages are not |
-| Versioning | major version in the path or `*_version` field; within a major version, changes are additive only (new optional fields, new enum values that consumers must tolerate) |
-| Auth | service-to-service bearer tokens, even on the intranet; read-only Retrieval API may run without auth inside a trusted network |
-| Specs | OpenAPI 3.1 for HTTP, JSON Schema 2020-12 for documents, both in `contracts/` in the Grimoire repo |
-| Testing | each contract ships fixtures, a mock of the other side, and a conformance suite that both sides run in CI |
+| Errors | one envelope: `{"error": {"code": "manifest_invalid", "message": "…", "details": {}, "request_id": "…"}}`. Codes are stable strings; messages are not |
+| Versioning | major version in the path or a `*_version` field. Within a major version, changes are additive only |
+| Auth | service-to-service bearer tokens, even on the intranet. The read-only Retrieval API may run without auth inside the site network, and never outside it (D37) |
+| Specs | OpenAPI 3.1 for HTTP, JSON Schema 2020-12 for documents, in `contracts/` |
+| Testing | each contract ships fixtures, a mock of the other side and a conformance suite that both sides run in CI |
+| Models | every model Grimoire uses (embedder, reranker, decision model, LLM role) is named by an ID and a pinned revision. Any output it produces records that ID |
 
 ### Decision log
 
-Seventeen decisions are settled, nine are proposals this plan argues for, and D10 is superseded by D16. D1–D20 date from the 2026-10-14 design discussion and D21–D27 from 2026-10-20; new rows go on top.
+New rows go on top. A decision changes only by a new row that supersedes it.
+
+- D1–D20 date from 2026-10-14, D21–D27 from 2026-10-20, and D28–D47 from 2026-11-17 to 2026-12-03.
+- **Settled** means Rodrigo has agreed. **Proposed** means the plan argues for it and it awaits his explicit yes.
 
 | # | Decision | Why | Status |
 | --- | --- | --- | --- |
-| D27 | How the runner reaches the HPC and which API formats the LiteLLM gateway exposes are settled by probes at the deploying site; site-specific adapters and gateway config are built there | both depend on the site's network and services | Settled |
-| D26 | The chunk embedding model and its dimension are chosen on the retrieval eval set before any large backfill | re-embedding 30–50M chunks is the costliest mistake available | Settled |
-| D25 | Provenance granularity: paragraph or chunk → section or chapter → file (sha256) → paper or book; page range too when the source has pages | any result leads to where it came from; XML has sections but no pages | Settled |
-| D24 | Each publisher is a small Python adapter over a shared base; API key and institutional token live only in config; Elsevier first; a config-only generic adapter is decided after the second publisher | one publisher cannot show what is common | Proposed |
-| D23 | Harvester is one codebase with roles: all (beside Grimoire) and edge (standalone in a DMZ, receiving SFTP drops or running a listener; the inner Harvester always fetches from it, after polling or a notification) | publishers deliver into a DMZ; the same code runs in both places | Settled |
+| D47 | At the pilot site the `slurm` runner uses `posix` staging. Only login nodes reach the network; compute nodes see only the shared filesystems. The dispatcher stages inputs, model weights and `.sif` images into a shared directory over SSH to a login node, and collects outputs the same way. Jobs make no network calls, so any LLM work (e.g. E3's context lines) runs from the server, not inside a job. The runner's submit backend is pluggable, so a REST submission API can replace SSH later without changing C4 | confirmed by the site 2026-12-03; slurmrestd isn't available, and the DOE HPC REST API currently needs a 12-hour token issued by hand | Settled |
+| D46 | Add milestone **S0 · Postgres trial**: run the ParadeDB image (pgvector + pg_search) on the NAS hardware and stand up a Postgres test harness for the suite, before S1 | the NAS CPU (Xeon E3 v1/v2) lacks AVX2, and some prebuilt Rust binaries assume it; D8 is still a proposal; 309 tests run on SQLite today | Proposed |
+| D45 | First Elsevier targets are Progress in Nuclear Energy (6,330 articles), Annals of Nuclear Energy (12,686) and Nuclear Engineering and Design (17,854), ~37k in all. Progress in Nuclear Energy is the S5 pilot journal | the journals Rodrigo uses most; PNE is small, spans scanned and modern years, and both prototype fixtures come from it. NSE (the old example) is not an Elsevier title | Settled (targets), Proposed (pilot) |
+| D44 | The `slurm` runner submits over SSH to login nodes (`sbatch`, `sacct`); a site may declare several Slurm targets (CPU and GPU). The dispatcher picks one by the job's `resources` | probed at the pilot site: no slurmrestd; one CPU cluster and one GPU cluster with shared storage | Settled (by probe, D27) |
+| D43 | **Teacher → student.** Large or restricted models (research-only licences; on the restricted workstation, Chinese-origin models if allowed) act as teachers: they label, rerank and mine negatives. Grimoire serves smaller students trained on those labels. Includes a small CPU query encoder aligned to the document encoder | the serving host has no GPU; restricted models can still improve what ships; distillation keeps ~92–98% of teacher quality in published results | Proposed |
+| D42 | Retrieval is layered: L0 map routing, L1 papers, L2 passages within candidates, L3 cross-encoder rerank, L4 LLM curation. See R2 § Retrieval layers | each layer is separately measurable and replaceable; matches the strongest published systems for science | Proposed |
+| D41 | **Supersedes D26.** The chunk embedder is chosen by experiment E1 on the domain eval set. The chunk text format, including contextual prefixes (E3), is fixed before any large backfill | re-embedding 60M+ chunks is the costliest mistake; the context format changes every vector | Settled |
+| D40 | The retrieval design is open to any technique: new models, trained replacements, graph methods, extra layers. The domain retrieval eval (E0) is built first, and each technique ships only if it beats the current baseline there | lets the plan improve without arguing from taste; v1's 20-query oracle is too small to decide anything | Settled |
+| D39 | **Model rules.** (a) Licences limited to non-commercial or research use are acceptable: the project is internal and non-commercial. (b) Each site profile declares which model origins may run on each compute target. At the pilot site, Chinese-origin models (including fine-tunes of Chinese base models, and teacher-only use) are not allowed on the HPC clusters. The restricted workstation awaits a cybersecurity answer. (c) A model fine-tuned from a Chinese base stays Chinese. Only a non-Chinese student trained on a Chinese model's labels may move to a restricted target, and only if cybersecurity allows. (d) The NAS has no origin restriction | institutional policy at the pilot site; Rodrigo's own rule for (c) | Settled |
+| D38 | TDM rights are settled with the publishers: data mining, embedding and model training are permitted under the agreements. Q7 is closed. Rights are not re-litigated in this plan | the institutional token carries data-mining authority | Settled |
+| D37 | **Internal use only.** Publisher content and everything derived from it (chunks, vectors, summaries, trained models) stay inside the institution's network. No institutional content is ever copied to the NAS | the publishers' condition for allowing embedding: no competing with them | Settled |
+| D36 | A **decision-model port (C5)**: small trained classifiers that return a label and a calibrated confidence over HTTP. Each task has a confidence band; only the uncertain band escalates to an LLM task through C3 | cheap, fast filtering for cartography, entity mentions, section types and passage pre-filtering; dedup already works this way | Proposed |
+| D35 | Extraction (OCR, body extraction, MathML → LaTeX, formula and table recognition) is its own service and image, separate from Harvester. It runs as an HTTP service for new arrivals and as a C4 job for backfills | Harvester stays a plain acquisition server; extraction needs GPUs and heavy dependencies Harvester shouldn't carry | Proposed |
+| D34 | Harvester is a scheduled, unattended server with its own Postgres database (never shared with Grimoire) and a content-addressed staging store. It never parses, OCRs or embeds. Its one content judgement is classifying fetched XML as structured, raw, partial or metadata-only | the prototype's 1.38M-row SQLite will be written by a scheduler, the C1 client and a file server at once; classification decides whether the PDF must also be fetched | Proposed |
+| D33 | **Supersedes D21.** Harvester lives in its own repo. `contracts/` stays in Grimoire's repo and is published as the `grimoire-contracts` package, which Harvester pins | different runtime (always on, holds credentials, may sit in a DMZ), no ML dependencies, release cadence follows publisher APIs; the conformance kit carries the shared contract | Settled |
+| D32 | On the institutional server, Grimoire's `anthropic` adapter points at the site's LiteLLM gateway, which exposes the Anthropic Messages format. On the NAS the same adapter points at the Anthropic API directly. `openai_compatible` is for internal models or the gateway's OpenAI-format endpoints (e.g. embeddings) | the gateway already serves Claude Code this way; keeps structured output, and likely prompt caching | Settled |
+| D31 | Vectors carry a model ID. An `embedding_models` registry holds name, revision and dimension. Vector columns have no fixed dimension; a check enforces that each vector matches its model's dimension. Paper vectors get one partial HNSW index per active model. Chunk vectors need no ANN index (D13 compares them exhaustively). Revises invariant 4 | the chunk model is chosen by eval (D41) and may change; models must coexist during a re-embed that takes weeks; deployments may use different models | Proposed |
+| D30 | Invariant 1 is restated as a per-outcome ledger. Every C1 record and local ingest ends in exactly one outcome: `created`, `merged`, `new_version`, `duplicate` or `rejected`. Counts per outcome reconcile with `items`, `merge_history`, `files` and the payload log | the old form (items + merge_history = ingest records) breaks on `duplicate` and `new_version` | Settled |
+| D29 | **Supersedes D5 and refines D25.** Provenance records the most specific anchor available, and degrades gracefully: page range (+ bbox) → paragraph → section or chapter path → item (title, authors). Each chunk stores an `anchor_level`. Every chunk resolves to an artifact, a file and an item. Page fields are nullable | plan for the best, prepare for the worst: XML has sections but no pages; some sources have no sections | Settled |
+| D28 | The plan is one document: this file. The external living doc is retired. Site-specific facts go in site profiles outside the repo | two copies drift; the repo is public | Settled |
+| D27 | How the runner reaches the HPC, and which API formats the LiteLLM gateway exposes, are settled by probes at the deploying site. Site-specific adapters and gateway config are built there | both depend on the site's network and services | Settled |
+| D26 | ~~The chunk embedding model and its dimension are chosen on the retrieval eval set before any large backfill~~ | — | Superseded by D41 |
+| D25 | Provenance granularity: paragraph or chunk → section or chapter → file (sha256) → paper or book; page range too when the source has pages | any result leads to where it came from; XML has sections but no pages | Settled; refined by D29 |
+| D24 | Each publisher is a small Python adapter over a shared base. API key and institutional token live only in config. Elsevier first. Whether a config-only generic adapter is enough is decided after the second publisher | one publisher cannot show what is common | Settled (by D34's layout) |
+| D23 | Harvester is one codebase with roles: `all` (beside Grimoire) and `edge` (standalone in a DMZ, receiving SFTP drops or running a listener). The inner Harvester always fetches from the edge, after polling or a notification | publishers deliver into a DMZ; the same code runs in both places | Settled |
 | D22 | Docker Compose is the deployment format at every site | TrueNAS runs it, and so does any Docker or Podman host | Settled |
-| D21 | One repo, two packages and two images (grimoire, harvester); contracts/ shared; a test forbids Harvester from importing Grimoire code | one owner; C1 and its kit change in the same commit as both sides; still splittable later | Proposed |
-| D20 | Every plan made before 2026-10-14 (post-v1 ranked backlog, next-session plan) is superseded; each old issue gets an explicit disposition | the vision and requirements changed | Settled |
+| D21 | ~~One repo, two packages and two images (grimoire, harvester); `contracts/` shared; a test forbids Harvester from importing Grimoire code~~ | — | Superseded by D33 |
+| D20 | Every plan made before 2026-10-14 is superseded; each old issue gets an explicit disposition | the vision and requirements changed | Settled |
 | D19 | Grimoire's scope ends at the Retrieval API (C2); the query layer is designed later; Claude Code is the first consumer | Claude Code exists and is the primary target | Settled |
-| D18 | The plan is split into four regions, each built around a versioned contract (C1–C4) with fixtures, mocks and a conformance suite | regions, including Harvester elsewhere, can be built in parallel | Settled |
+| D18 | The plan is split into regions, each built around versioned contracts with fixtures, mocks and a conformance suite | regions, including Harvester, can be built in parallel | Settled |
 | D17 | The Retrieval API is HTTP + JSON; MCP is a thin adapter over it | one contract for Claude Code, chatbots and any UI | Proposed |
-| D16 | LLM access goes through Grimoire's own port with two adapters (Anthropic Messages, OpenAI-compatible); no LiteLLM library dependency. Supersedes D10 | works directly or through any gateway, including LiteLLM | Proposed |
-| D1 | Grimoire and Harvester are Rodrigo's personal projects; each site runs its own deployment | keeps the project independent of any one deployment | Settled |
-| D2 | Independent deployments (personal NAS, institutional server) share one codebase; neither queries the other | sites have separate networks and corpora | Settled |
-| D3 | Three layers: Harvester (ingestion) → Grimoire (information) → Claude / chat clients (query) | separates acquisition, knowledge and answering | Settled |
-| D4 | Harvester is transient storage; it notifies Grimoire, and Grimoire is the permanent store of files and RAG units | one source of truth; Harvester stays simple | Settled |
-| D5 | Full provenance: every retrievable unit resolves to a stored file and page range | users must be able to get the source paper | Settled |
-| D6 | Batch compute is push-based: Grimoire's queue → dispatcher → configurable runner (local, Slurm, AWS Batch) | pull workers would force an always-on AWS instance | Settled |
-| D7 | Postgres replaces SQLite on both deployments (approved 2026-10-14) | invariants become structural; concurrent writers; networked layers | Settled |
-| D8 | Postgres extensions: pgvector for vectors, ParadeDB pg\_search for BM25 | one store for relational, vector and keyword search | Proposed |
-| D9 | No graph database: graph as edge tables; graph analytics run offline as batch jobs | live queries need 1–2 hops; heavy work is offline | Proposed |
-| D10 | LiteLLM is Grimoire's only LLM client | matched an existing gateway | Superseded |
-| D11 | Retrieval modes raw / filtered / curated; curated returns evidence, not answers | avoids paying for two LLM passes | Proposed |
-| D12 | Prefer publisher XML (MathML) over PDF parsing; keep GROBID for metadata and references; add a body extractor for equations | exact equations where XML exists | Proposed |
-| D13 | Two-stage retrieval: papers first, then chunks within candidate papers | avoids one ANN index over \~50M chunks | Proposed |
-| D14 | The server stores the PDFs; serving PDFs, excerpts and links follows each source's TDM terms | negotiated with publishers | Settled |
+| D16 | LLM access goes through Grimoire's own port with two adapters (Anthropic Messages, OpenAI-compatible); no LiteLLM library dependency. Supersedes D10 | works directly or through any gateway, including LiteLLM | Settled (confirmed by D32) |
 | D15 | Start with a small VM; scale up as utility is proven | cost follows proven use | Settled |
+| D14 | The server stores the PDFs; serving PDFs, excerpts and links follows each source's TDM terms | negotiated with publishers | Settled |
+| D13 | Two-stage retrieval: papers first, then chunks within candidate papers | avoids one ANN index over ~60M chunks; supported by LitSearch (full text hurts dense paper retrieval) | Proposed |
+| D12 | Prefer publisher XML (MathML) over PDF parsing; keep GROBID for metadata and references; add a body extractor for equations | exact equations where XML exists | Proposed |
+| D11 | Retrieval modes raw / filtered / curated; curated returns evidence, not answers | avoids paying for two LLM passes; curated matches PaperQA2's best-evidenced step | Proposed |
+| D10 | ~~LiteLLM is Grimoire's only LLM client~~ | — | Superseded by D16 |
+| D9 | No graph database: graphs are edge tables; graph analytics run offline as batch jobs | live queries need 1–2 hops; heavy work is offline | Proposed |
+| D8 | Postgres extensions: pgvector for vectors, ParadeDB pg_search for BM25 | one store for relational, vector and keyword search | Proposed; S0 tests it |
+| D7 | Postgres replaces SQLite on both deployments (approved 2026-10-14) | invariants become structural; concurrent writers; networked layers | Settled |
+| D6 | Batch compute is push-based: Grimoire's queue → dispatcher → configurable runner (local, Slurm, AWS Batch) | pull workers would force an always-on AWS instance | Settled |
+| D5 | ~~Full provenance: every retrievable unit resolves to a stored file and page range~~ | — | Superseded by D29 |
+| D4 | Harvester is transient storage; it notifies Grimoire, and Grimoire is the permanent store of files and RAG units | one source of truth; Harvester stays simple | Settled |
+| D3 | Three layers: Harvester (ingestion) → Grimoire (information) → Claude / chat clients (query) | separates acquisition, knowledge and answering | Settled |
+| D2 | Independent deployments (personal NAS, institutional server) share one codebase; neither queries the other | sites have separate networks and corpora | Settled |
+| D1 | Grimoire and Harvester are Rodrigo's personal projects; each site runs its own deployment | keeps the project independent of any one deployment | Settled |
 
 ### Deployment profiles
 
-The same images and schema run everywhere; a profile is configuration only (runner, LLM endpoint, storage URIs, which features are on).
+The same images and schema run everywhere. A profile is configuration only: runners, model endpoints, storage URIs, model rules and which features are on.
 
 | Setting | NAS (personal) | Institutional server | Institutional HPC (batch only) |
 | --- | --- | --- | --- |
-| Services | Grimoire, Postgres, GROBID, translation-server | same + Harvester, collector and dispatcher | job images under Apptainer |
-| Runner | `local` (or `aws-batch` for a one-off backfill) | `slurm`, optionally `aws-batch` | — |
-| LLM | Anthropic API via LiteLLM | LLM gateway (e.g. LiteLLM) to hosted and internal models | internal models for batch tasks, if allowed |
-| Files | ZFS dataset, `files/` default recordsize, Postgres on a `recordsize=16K` dataset | TB-scale volume for PDFs; SSD for Postgres | staging only |
-| Starting size | existing X9SCM-F box | \~8 vCPU, 32 GB RAM, a few hundred GB SSD + bulk storage for PDFs (first guess) | per job |
-| Auth | none, LAN only | none inside the site network | cluster accounts |
+| Services | Grimoire, Postgres, GROBID, translation-server, extraction (optional) | same + extraction service, decision-model service, dispatcher and collector. Harvester runs beside it in its own stack | job images under Apptainer |
+| Runners | `local` (or `aws-batch` / a rented GPU for a one-off backfill) | `slurm` CPU target, `slurm` GPU target, optionally `aws-batch` | — |
+| LLM | `anthropic` adapter → Anthropic API | `anthropic` adapter → site LiteLLM gateway | — |
+| Embeddings at query time | local CPU model | CPU query encoder (D43); gateway or GPU service as fallback | — |
+| Model rules (D39) | no origin restriction | per site profile | per site profile |
+| Files | ZFS dataset (default recordsize); Postgres on a `recordsize=16K` dataset | TB-scale volume for PDFs; SSD for Postgres | shared staging filesystem |
+| Starting size | existing X9SCM-F box | ~8 vCPU, 32 GB RAM, a few hundred GB SSD + bulk storage (first guess) | per job |
+| Auth | none, LAN only | none inside the site network; never exposed outside (D37) | cluster accounts |
 
-**Packaging (D21–D23):** one repo builds two images, `grimoire` and `harvester`, and each site runs a Docker Compose file. The NAS runs Grimoire, Postgres and GROBID, with Harvester optional. An institutional server adds Harvester in the `all` role. A DMZ host, if needed, runs Harvester alone in the `edge` role. Publisher keys, tokens and site settings live in each site's config, never in the repo.
+**Packaging (D22, D23, D33):** each site runs Docker Compose stacks.
+- **Grimoire repo:** builds `grimoire`, `grimoire-extract` and `grimoire-decide`, plus one job image per task family.
+- **Harvester repo:** builds `harvester`.
+
+What each site runs:
+- **NAS:** Grimoire, Postgres and GROBID.
+- **Institutional server:** adds Harvester in the `all` role, the extraction service and the decision-model service.
+- **DMZ host** (if needed): Harvester alone, in the `edge` role.
+
+### Site profiles
+
+Each deploying site keeps a short **site profile** in its own private config: hostnames, endpoints, cluster names, allowed model origins per target, and probe results. The repo holds only the template (`deploy/site-profile.example.yaml`, written in S0).
+
+The pilot site's profile already records:
+
+- **LLM gateway:** a LiteLLM gateway. It exposes the Anthropic Messages format and OpenAI-format endpoints, including `text-embedding-3-large`, which was smoke-tested on 2026-12-01:
+  - 3,072 dims by default; the `dimensions` parameter works.
+  - Deterministic output.
+  - 190 ms – 1.5 s per call.
+- **CPU cluster:**
+  - 1,024 nodes, each with 2× 160-core EPYC, ~750 GB RAM, AVX-512 BF16.
+  - Slurm over SSH, no slurmrestd; Apptainer 1.5.5.
+  - The login node reaches Hugging Face.
+- **GPU cluster:**
+  - 20 nodes × 8 H200 (159 GPUs), 64 cores and ~1 TB RAM per node.
+  - Slurm, Apptainer, CUDA 13.4.
+  - Shares the home, `/scratch` and `/projects` filesystems with the CPU cluster.
+- **Restricted GPU workstation (DGX Spark):**
+  - Network: default-deny, opened by ticket; SSH works.
+  - Blocked (2026-12-03): the GPU driver doesn't load (kernel/driver mismatch, fix pending), and the model and package hosts are blocked (ticket filed).
+  - Model-origin rules pending cybersecurity review (D39).
+- **Network:**
+  - From the institutional server, the GPU cluster is reachable only through the CPU cluster's login node (until a firewall fix).
+  - Only login nodes reach the network. Compute nodes see the shared filesystems and nothing else (D47).
+  - No slurmrestd. A DOE HPC REST API exists, but its tokens last 12 hours and are issued by hand; better access is under discussion with HPC and cybersecurity.
+  - Whether an S3-compatible object store is reachable from both the server and the HPC: IT is checking.
 
 ### Roadmap
 
-Each region runs its own lane of milestones, and each lane starts by freezing its contract draft so the others can code against it. Gates for every milestone live in the region tabs. This replaces the earlier nine-phase roadmap.
+Each region runs its own lane of milestones. Each lane starts by freezing its contract draft, so the others can code against it. Every milestone has a gate type (`auto`, `human`, `site`) and its gates are listed in the region sections.
 
-*Diagram: v2 roadmap · four region lanes, 24 milestones (see the living doc).*
+**The lanes:**
+
+| Lane | Milestones |
+| --- | --- |
+| R1 · Harvester | H0 port prototype → H1 contract draft → H2 kit → H3 Grimoire implementation → H4 local sources → H5 real Harvester |
+| R2 · Storage and retrieval | S0 Postgres trial → S1 Postgres core → S2 Retrieval API → S3 pipeline as tasks → S4 better sources → S5 pilot journal → S6 curated → S7 cartography → S8 full corpus |
+| R2 · Retrieval experiments | E0 eval set → E1 embedder choice → E2–E7 (parallel where independent) → E8, E9 exploration |
+| R3 · Model ports | L1 LLM port → L2 Anthropic adapter → L3 tasks moved → L4 gateway → L5 query tasks → L6 batch; K1 decision port → K2 first decision models |
+| R4 · Runners | J1 contract draft → J2 local runner → J3 first images → J4 Slurm CPU + GPU → J5 AWS Batch |
 
 **Where lanes wait on each other:**
 
-- H3 (payload ingest) needs S1 (Postgres core).
-- S3 (pipeline as tasks) needs J2 (local runner) and J3 (first job images).
-- S5 (institutional pilot) needs H5 (real Harvester) and J4 (Slurm runner).
-- S6 (`curated` mode) needs L5 (query tasks); S7 (cartography) needs L6 (batch summaries).
-- L3 (existing LLM tasks moved) needs S1, because the call log lives in Postgres.
+- S1 needs S0. H3 needs S1. L3 needs S1, because the call log lives in Postgres.
+- S3 needs J2 and J3. E1 needs E0. The large backfill in S3 or S5 needs E1 and E3's chunk format (D41).
+- E1 on the GPU cluster needs J4, or a manual Slurm script until J4 exists.
+- S5 needs H5 and J4. S6 needs L5. S7 needs L6 and K2.
 
-The first contract drafts (H1, J1, L1) and S1 have no dependencies and can start together.
+**Can start now, with no dependencies:** H0, H1, J1, L1, K1, S0 and E0.
 
 ### Pre-session backlog: disposition
 
-Every item planned before 2026-10-14 is either folded into a region milestone, deferred, or closed; nothing carries over unexamined (D20). No GitHub issue has been changed yet.
+Every item planned before 2026-10-14 is folded into a milestone, deferred or closed (D20). No GitHub issue has been changed yet (Q3).
 
 | Old item | What it was | Disposition | Lands in |
 | --- | --- | --- | --- |
 | [#1](https://github.com/deOliveira-R/grimoire/issues/1) | KOReader OPDS roundtrip oracle | kept as a regression check for OPDS on the NAS; no longer gates a release | R2 |
 | [#2](https://github.com/deOliveira-R/grimoire/issues/2) | MCP research walkthrough oracle | replaced by the S2 gate: the walkthrough through the new Retrieval API | R2 · S2 |
-| [#3](https://github.com/deOliveira-R/grimoire/issues/3) | 20-query recall@10 oracle | becomes the seed of the retrieval eval set | R2 · S2 |
-| [#6](https://github.com/deOliveira-R/grimoire/issues/6), [#7](https://github.com/deOliveira-R/grimoire/issues/7), [#9](https://github.com/deOliveira-R/grimoire/issues/9), [#10](https://github.com/deOliveira-R/grimoire/issues/10) | web UI: author facet, keyboard nav, split pane, multi-select | deferred: UI work sits outside the four regions for now | — |
-| [#12](https://github.com/deOliveira-R/grimoire/issues/12) | upload and URL-submit forms | deferred; when built, it becomes a local C1 payload source | R1 · H4 later |
+| [#3](https://github.com/deOliveira-R/grimoire/issues/3) | 20-query recall@10 oracle | becomes the seed of the E0 eval set | R2 · E0 |
+| [#6](https://github.com/deOliveira-R/grimoire/issues/6), [#7](https://github.com/deOliveira-R/grimoire/issues/7), [#9](https://github.com/deOliveira-R/grimoire/issues/9), [#10](https://github.com/deOliveira-R/grimoire/issues/10) | web UI: author facet, keyboard nav, split pane, multi-select | deferred: UI work sits outside the regions for now | — |
+| [#12](https://github.com/deOliveira-R/grimoire/issues/12) | upload and URL-submit forms | deferred; when built, it becomes a local C1 payload source | R1 · after H4 |
 | [#13](https://github.com/deOliveira-R/grimoire/issues/13) | v2 umbrella (CSL styles, annotations, tags, author disambiguation) | close as superseded by this plan; re-file items individually if still wanted | — |
 | [#14](https://github.com/deOliveira-R/grimoire/issues/14) | GROBID fallback for books without a TOC | folded into the extraction tasks, low priority | R2 · S4 |
 | [#15](https://github.com/deOliveira-R/grimoire/issues/15) | tier-4 dedup review queue | kept, after the v1 library migration | R2 · after S1 |
-| [#16](https://github.com/deOliveira-R/grimoire/issues/16) | citation graph from TEI | broadened: citations from publisher XML, OpenAlex and TEI feed cartography | R2 · S7 |
-| [#18](https://github.com/deOliveira-R/grimoire/issues/18) | OCR fallback (migration 005, local subprocess) | design superseded: OCR is an extraction task run through runners, chosen on the old-page set | R2 · S4, R4 |
-| [#19](https://github.com/deOliveira-R/grimoire/issues/19) | fuzzy matching for DOI-less references | kept as a cartography input | R2 · S7 |
+| [#16](https://github.com/deOliveira-R/grimoire/issues/16) | citation graph from TEI | broadened: citations from publisher XML, OpenAlex and TEI feed retrieval (E6) and cartography | R2 · E6, S7 |
+| [#18](https://github.com/deOliveira-R/grimoire/issues/18) | OCR fallback (migration 005, local subprocess) | superseded: OCR runs in the extraction service (D35), chosen on the old-page set | R2 · S4 |
+| [#19](https://github.com/deOliveira-R/grimoire/issues/19) | fuzzy matching for DOI-less references | kept as a citation-graph input | R2 · E6, S7 |
 | Old plan, session 2.1 | GROBID backfill of the 15k library on SQLite | replaced: runs as the first real job after S1 and J3 | R2 · S3 |
 | Old plan, sessions 3 and 5 | HTMX UI pair; OCR via migration 005 | superseded (see #7, #9, #18) | — |
 | v1.0 tag | blocked on #1–#3 | dropped as a goal; tag `80147e9` as the v1 baseline instead | Overview |
 
-The useful parts of the old plans (OCR measurements, citation-build rules, GROBID sizing, v1's named traps, v1's MCP tools) are now in R2, R4 and the risks below. The old backlog file was then removed from the repo; it stays in git history at `8e101a1`.
-
-### Open questions
-
-Questions that belong to one region now live in that region's tab; this table keeps only those that span regions or concern the project as a whole.
+### Open questions (cross-region)
 
 | # | Question | Owner | Blocks | Status |
 | --- | --- | --- | --- | --- |
 | Q1 | Approve the move to Postgres (D7) | Rodrigo | S1 | Answered |
 | Q3 | Apply the backlog disposition to GitHub (close #13, relabel the rest by region)? | Rodrigo | — | Open |
-| Q4 | How does a deploying site consume Grimoire? Answered: container images plus a per-site compose file and config (D21, D22) | Rodrigo | H5, S5 | Answered |
-| Q7 | Do the TDM agreements permit training models on the content (PDF→XML model)? | Rodrigo | R2 exploration | Open |
+| Q4 | How does a deploying site consume Grimoire? Container images plus per-site compose files and config (D22) | Rodrigo | H5, S5 | Answered |
+| Q7 | Do the TDM agreements permit training on the content? Yes (D38) | Rodrigo | — | Answered |
+| Q8 | Harvester in its own repo (D33) or one repo with two packages (D21)? Own repo (D33) | Rodrigo | H0 | Answered |
+| Q9 | Cybersecurity: may Chinese-origin models run on the restricted workstation, and may a non-Chinese student trained there on their labels move to the HPC? | Rodrigo, site cybersecurity | E1 Qwen3 reference; E5 teacher choice | Open, request sent |
+| Q10 | Restricted workstation: GPU driver fix and network allow-list (OS updates, NGC, Hugging Face, Python packages, NTP) | Rodrigo, site IT | workstation use | Open, ticket filed |
+| Q11 | What margin must `curated` beat `filtered` by on E0? Set after E2, from the measured spread | Rodrigo | S6 | Open |
 
 ### Risks and mitigations
 
-The largest risks are scope creep from institutional scale pulling the personal deployment along, and quality loss hidden behind volume.
-
 | Risk | Effect | Mitigation |
 | --- | --- | --- |
-| Postgres keyword ranking weaker than FTS5 BM25 | recall drops after migration | ParadeDB pg\_search; v1 recall oracle must not regress (≥ 90% hybrid recall@10) |
+| Postgres keyword ranking weaker than FTS5 BM25 | recall drops after migration | pg_search with a domain analyzer (E4); the v1 recall oracle must not regress (≥ 90% hybrid recall@10) |
+| pg_search binaries need CPU features the NAS lacks | NAS can't run the v2 schema | S0 tests it first; fallback: Postgres built-in FTS on the NAS only |
 | Institution-driven features the NAS doesn't need | personal deployment becomes heavy | profiles are config only; every service optional except Postgres |
-| VLM OCR errors look plausible (dropped subscript, wrong sign) | silent equation errors | keep page images; cross-check against raw-body XML or old OCR layer; flag disagreement |
-| `curated` mode drops relevant evidence | answers miss key papers | report filtered-out IDs; per-mode recall oracle |
+| Embedding choice made on benchmark scores, not our domain | costly re-embed later | E0 before E1; D31 lets models coexist; D41 fixes the chunk format first |
+| Off-the-shelf non-Chinese models trail Qwen3 | weaker retrieval at the institution | E2 and E5 train on domain data with teachers (D43); Nemotron models first |
+| Eval overfitting during training | gains that don't hold | split by paper (citing and cited on the same side), hold out whole journals or years, never tune on the human-judged set, track SciFact and SCIDOCS |
+| VLM OCR errors look plausible (dropped subscript, wrong sign) | silent equation errors | keep page images; cross-check against raw-body XML or the OCR layer; flag disagreement |
+| `curated` mode drops relevant evidence | answers miss key papers | report withheld IDs; per-mode recall oracle |
 | Cartography summaries drift from sources | misleading big-picture answers | `derivations` provenance; reader panel review; exit criteria before rollout |
-| HPC network rules block job I/O | runner stalls | answer R4's network questions before J4; \`posix\` staging fallback |
-| Publisher XML coverage lower than assumed | more PDF parsing and OCR cost | measure coverage per journal and year during the pilot |
-| Author-key collisions ("smith,j") grow with the corpus | tier-4 dedup's shared-author test weakens; false merges at 1M items | use ORCID and OpenAlex author IDs where present; re-run the dedup oracle on pairs sampled from the large corpus, not only the 15k library |
-| Metadata API rate limits (Crossref, OpenAlex) at 1M lookups | identification stalls the pipeline | publisher metadata from C1 first; polite-pool headers; cache every response; an OpenAlex snapshot for bulk lookups |
+| HPC network rules block job I/O | runner stalls | probe compute-node reachability in J4; `posix` staging through shared filesystems |
+| Publisher XML coverage lower than assumed | more PDF parsing and OCR cost | measure coverage per journal and year in H0 and S5 |
+| Author-key collisions ("smith,j") grow with the corpus | false merges at 1M items | ORCID and OpenAlex author IDs where present; re-run the dedup oracle on pairs sampled from the large corpus |
+| Metadata API rate limits at 1M lookups | identification stalls | publisher metadata from C1 first; polite-pool headers; cache every response; an OpenAlex snapshot for bulk lookups |
+| Publisher content leaks outside the institution | breaks the TDM terms | D37 as a hard rule; no institutional data on the NAS; services bound to the site network |
 
 ## R1 · Harvester interface
 
-Harvester is a separate project developed elsewhere; this tab defines only contract C1, the Payload API through which Harvester hands literature to Grimoire, plus the kit both sides use to test against it.
+Harvester acquires literature from publishers and hands it to Grimoire through contract C1, the Payload API. This section defines C1, its conformance kit, and Harvester's own design as far as Grimoire depends on it. Harvester's code lives in its own repo (D33).
 
 ### Boundary
 
 | Concern | Harvester | Grimoire |
 | --- | --- | --- |
-| Publisher credentials, TDM API clients, SFTP drop | owns | never sees |
+| Publisher credentials, TDM API clients, SFTP intake | owns | never sees |
 | Rate limits, retries against publishers, schedules | owns | — |
+| Inventory of what each publisher has, and its entitlement | owns | — |
+| Classifying fetched XML (structured / raw / partial / metadata-only) | owns | stores the result |
 | Grouping deliveries into payloads, writing manifests | owns | validates |
 | Temporary storage until acknowledged | owns | — |
-| Permanent storage, dedup, identification, parsing | — | owns |
+| Permanent storage, dedup, identification, parsing, OCR, embedding | — | owns |
 | Deciding whether a record is new, a duplicate or a new version | — | owns, and reports back |
 | Licence terms per source | records `license_id` | stores it with every file |
 
-Harvester never writes to Grimoire's database or storage directly, and Grimoire never calls publishers. On the NAS there is no Harvester: local ingest paths (`grimoire ingest`, Zotero import, a future upload form) build the same manifest internally and enter through the same code.
+Harvester never writes to Grimoire's database or file store, and Grimoire never calls publishers. On the NAS there is no Harvester. The local ingest paths (`grimoire ingest`, Zotero import, a future upload form) build the same manifest internally and go through the same code.
 
-### Deployment roles and publisher adapters
+### Harvester design
 
-Harvester is one codebase and one image that runs in one of two roles (D23). Only the inner Harvester speaks C1 to Grimoire.
+Harvester is a plain, unattended server: a scheduler, publisher adapters, a staging store, a C1 client and a small file server (D34). It does no parsing.
+
+**Roles (D23).** One image runs in one of two roles; only the inner Harvester speaks C1.
 
 | Role | Where it runs | What it does |
 | --- | --- | --- |
-| `all` | beside Grimoire, same compose stack | runs publisher API adapters, collects packages from edges, stages files, speaks C1 |
+| `all` | beside Grimoire, in its own compose stack | runs publisher adapters, collects packages from edges, stages files, speaks C1 |
 | `edge` | standalone on a DMZ host | receives SFTP drops or runs a listener; checks each package is complete; holds it until the inner Harvester has it |
 
-**Edge to inner handoff (internal to Harvester):** the inner Harvester always fetches, by rsync over SSH from the edge. The edge only receives files from publishers and answers "what is ready?". `handoff.mode` sets only how the inner side learns that a package is ready.
+**Edge to inner handoff.** The inner Harvester always fetches, by rsync over SSH from the edge. The edge only receives files from publishers and answers "what is ready?". `handoff.mode` sets how the inner side learns a package is ready:
 
 | `handoff.mode` | How the inner side learns a package is ready | Connections the firewall must allow |
 | --- | --- | --- |
 | `poll` (default) | asks the edge every `handoff.poll_interval` | inner → edge (SSH, HTTPS) |
 | `notify` | the edge sends a short "package ready" message; the inner side also polls on a long interval in case a message is lost | the same, plus one HTTPS endpoint edge → inner |
 
-After fetching, the inner side checks the hashes against the manifest and then marks the package received on the edge, which deletes its copy. The edge never holds credentials for the inside network.
+After fetching, the inner side checks the hashes and marks the package received on the edge, which then deletes its copy. The edge never holds credentials for the inside network.
 
-**Publisher adapters (D24):** each publisher is a small Python class over a shared base that handles auth headers, rate limits, paging, retries and staging. API keys and institutional tokens come from site config and never enter the repo. Elsevier comes first. ScienceDirect is Elsevier's full-text platform behind the same APIs, so the two are probably one adapter; check this against Elsevier's developer docs. Whether a config file alone can describe a publisher is decided once a second publisher exists.
+**Database.** A separate Postgres database and role. A small site may host it on the same Postgres server, but it is never shared with Grimoire. Tables, mapped from the prototype:
+
+| Table | Holds | From the prototype |
+| --- | --- | --- |
+| `publishers`, `journals` | catalog: priority (P0–P2), ISSNs, start year, enabled flag, RAG-use note | same tables |
+| `works` | one row per publisher record: identifiers, CSL-JSON metadata, inventory status, entitlement status, XML kind | `articles`; Elsevier-only columns move to a `publisher_data` JSON column |
+| `objects` | staged files: sha256, role, media type, size, staging path | `article_assets` |
+| `requests` | every publisher call, with status and quota headers | `request_log` |
+| `inventory_shards` | resumable inventory progress per journal and year | same |
+| `deliveries` | C1 payloads sent: manifest, status, per-record outcomes from Grimoire | new |
+
+Staged files sit under `staging/<sha256[0:2]>/<sha256>`. A file is deleted only after Grimoire reports a terminal status for every delivery that references it.
+
+**Code layout, reorganising the prototype:**
+
+```
+harvester/
+  core/          config, rate limiter, retry, scheduler, staging, db, c1_client, file_server
+  publishers/
+    base.py      Publisher protocol: inventory(journal, year) · fetch(work) · probe()
+    elsevier/    client (elsapy), scopus_inventory, article_retrieval, xml_classify, probe
+  roles/edge/    SFTP intake, package check, "what is ready?" endpoint
+  cli.py         harvester inventory | fetch | deliver | probe --publisher <name> ...
+```
+
+Where the prototype's modules go:
+
+| Prototype module | Destination |
+| --- | --- |
+| `client.py` | rate limiter → `core/`; elsapy wrapper → `elsevier/` |
+| `harvest.py` (1,342 lines) | split into `cli.py`, `scopus_inventory` and `article_retrieval` |
+| `inventory.py` | schema → `core/db`, with `publisher_key` on every row; XML classification → `elsevier/xml_classify` |
+| `capabilities.py` | → `elsevier/probe`, behind a generic `harvester probe` command |
+| `epub_tei.py`, `tei_html.py`, bake-off outputs | **leave Harvester**: to the extraction service (D35) and Grimoire's parser test set |
+
+**Publisher adapters (D24).** Each publisher is a small class over the shared base. The base handles auth headers, rate limits, paging, retries and staging. Keys and tokens come from site config and never enter the repo.
+
+Elsevier comes first:
+
+- ScienceDirect and Scopus are one adapter, using the same API key and institutional token.
+- The May 2026 capability audit got HTTP 200 from every retrieval API (Scopus Search, Abstract, Serial Title, ScienceDirect Search, Article Metadata, Article Retrieval in XML, text, JSON, PDF and page PNG, Object Retrieval).
+- Hosting-permission and entitlement endpoints returned 403.
+
+Whether a config file alone can describe a publisher is decided once a second publisher exists.
 
 ### Contract C1 · Payload API
 
-Harvester announces a payload; Grimoire pulls the files, verifies them, reports an outcome per record, and only a terminal status lets Harvester delete its copy. Base path: `/api/ingest/v1`.
+Harvester announces a payload. Grimoire pulls the files, verifies them and reports an outcome per record. Harvester deletes its copy only after a terminal status. Base path: `/api/ingest/v1`.
 
 | Method and path | Caller | Purpose | Success | Errors |
 | --- | --- | --- | --- | --- |
-| `POST /payloads` | Harvester | announce a payload with its manifest | `202` with `payload_id`, `status`, `status_url`; `200` if the same ID and identical manifest were already sent | `400` malformed JSON, `422` schema-invalid, `409` same ID with a different manifest, `413` too large, `401` |
+| `POST /payloads` | Harvester | announce a payload with its manifest | `202` with `payload_id`, `status`, `status_url`; `200` if the same ID and an identical manifest were already sent | `400` malformed JSON, `422` schema-invalid, `409` same ID with a different manifest, `413` too large, `401` |
 | `GET /payloads/{payload_id}` | Harvester | status and per-record outcomes | `200` | `404` |
 | `GET /payloads?status=&since=&cursor=` | Harvester | list payloads for reconciliation | `200`, paged | `400` |
 | `POST /payloads/{payload_id}/retry` | Harvester or operator | re-fetch after Harvester fixed a file | `202` | `409` if already `stored` |
 
-*Diagram: C1 payload status · 2 working states, 3 terminal (see the living doc).*
+**Payload status.** Two working states and three terminal states:
+
+| Status | Kind | Meaning |
+| --- | --- | --- |
+| `received` | working | manifest accepted, fetching not started |
+| `fetching` | working | files being fetched and verified |
+| `stored` | terminal | every record ended `created`, `merged`, `new_version` or `duplicate` |
+| `partially_stored` | terminal | at least one record `rejected`, at least one not |
+| `rejected` | terminal | every record `rejected`, or the manifest failed after acceptance |
+
+`POST /retry` moves `partially_stored` or `rejected` back to `fetching`, for the failed records only.
 
 **Status response:**
 
@@ -289,15 +457,25 @@ Harvester announces a payload; Grimoire pulls the files, verifies them, reports 
 }
 ```
 
-Record outcomes: `created` (new item), `merged` (added to an existing item), `new_version` (new file for an existing item, e.g. a correction), `duplicate` (identical file already stored, nothing changed), `rejected` (with an error code).
+**Record outcomes:**
 
-**Optional callback:** if the manifest carries `callback_url`, Grimoire POSTs `{payload_id, status, at}` there on every status change. Polling stays authoritative; a missed callback must never lose data.
+| Outcome | Meaning |
+| --- | --- |
+| `created` | new item |
+| `merged` | added to an existing item |
+| `new_version` | new file for an existing item, e.g. a correction |
+| `duplicate` | identical file already stored; nothing changed |
+| `rejected` | with an error code |
 
-**Harvester's side of the contract:** every file `uri` answers `HEAD` and `GET` with `Range` support, and stays available until the payload is terminal.
+These outcomes are the ledger for invariant 1 (D30).
+
+**Optional callback.** If the manifest carries `callback_url`, Grimoire POSTs `{payload_id, status, at}` there on every status change. Polling stays authoritative; a missed callback must never lose data.
+
+**Harvester's side of the contract.** Every file `uri` answers `HEAD` and `GET` with `Range` support, and stays available until the payload is terminal.
 
 ### Manifest schema v1
 
-A manifest is one payload: a source, and up to 1,000 records, each with identifiers, publisher metadata in CSL-JSON, and one or more files.
+A manifest is one payload: a source, and up to 1,000 records. Each record has identifiers, publisher metadata in CSL-JSON, and one or more files.
 
 ```json
 {
@@ -317,6 +495,7 @@ A manifest is one payload: a source, and up to 1,000 records, each with identifi
       "kind": "work",
       "identifiers": {"doi": "10.1016/j.anucene.2024.110123", "pii": "S0306454924001234", "issn": "0306-4549"},
       "metadata": {"type": "article-journal", "title": "…", "author": [{"family": "…", "given": "…"}], "issued": {"date-parts": [[2024, 3]]}, "container-title": "Annals of Nuclear Energy", "volume": "198", "page": "110123"},
+      "xml_kind": "structured",
       "files": [
         {"role": "fulltext_pdf", "uri": "https://harvester.example.org/files/…/a.pdf", "sha256": "…", "size_bytes": 1843211, "media_type": "application/pdf"},
         {"role": "fulltext_xml", "uri": "https://harvester.example.org/files/…/a.xml", "sha256": "…", "size_bytes": 402118, "media_type": "application/xml", "xml_profile": "elsevier-ja", "structured": true}
@@ -330,63 +509,82 @@ A manifest is one payload: a source, and up to 1,000 records, each with identifi
 | --- | --- |
 | `payload_id` | unique per Harvester, stable across retries; the idempotency key |
 | `source.channel` | `tdm-api`, `sftp`, `manual`, `local` (NAS ingest paths) |
-| `record.kind` | `work` (a paper, book, chapter, report), or a notice: `correction`, `retraction`, `withdrawal` that points at an existing work by identifiers |
+| `record.kind` | `work` (a paper, book, chapter or report), or a notice: `correction`, `retraction` or `withdrawal`, which points at an existing work by identifiers |
 | `identifiers` | at least one of `doi`, `pii`, `publisher_id`, `isbn`, `report_number`; DOI lowercased |
-| `metadata` | CSL-JSON (the citation format Zotero and Crossref already use); trusted above GROBID extraction, below manual edits |
+| `metadata` | CSL-JSON; trusted above GROBID extraction, below manual edits |
+| `xml_kind` | Harvester's classification: `structured`, `raw`, `partial`, `metadata_only`; optional |
 | `files[].role` | `fulltext_pdf`, `fulltext_xml`, `fulltext_epub`, `page_images`, `supplement`, `metadata_xml` |
 | `files[].xml_profile` | `jats`, `elsevier-ja`, `springer-a++`, `other`; `structured: false` marks raw-body XML |
 | Limits | ≤ 1,000 records and ≤ 5 MB of manifest JSON per payload; no limit on file sizes |
 
-**Versions and corrections:** a record whose identifiers match an existing item but whose file hash is new becomes a new file version on that item (`new_version`); the old file stays stored and cited. A `retraction` notice flags the item, and retrieval results carry the flag.
+**Versions and corrections.** A record whose identifiers match an existing item, but whose file hash is new, becomes a new file version on that item (`new_version`). The old file stays stored and cited. A `retraction` notice flags the item, and retrieval results carry the flag.
+
+The Elsevier inventory already contains real test data:
+- 7,639 Erratum records, for `correction`.
+- 746 Retracted records, for `retraction`.
 
 ### Transfer, integrity and errors
 
 Grimoire trusts nothing it has not hashed itself, and every step can be repeated without changing the outcome.
 
-- **Pull, not push.** Grimoire fetches each file from its `uri`; Harvester never uploads into Grimoire. Fetches resume with `Range` and run with bounded concurrency (default 4 per payload).
+- **Pull, not push.** Grimoire fetches each file from its `uri`. Fetches resume with `Range` and run with bounded concurrency (default 4 per payload).
 - **Integrity.** Grimoire checks `sha256` and `size_bytes` on every file. A mismatch rejects that record with `hash_mismatch`; the rest of the payload continues.
 - **Idempotency.** Re-sending a `payload_id` with an identical manifest returns the existing status. A file whose hash is already stored is linked, not re-downloaded.
-- **Atomicity per record.** A record is stored completely or not at all; a payload can end `partially_stored`.
-- **Retries.** Grimoire retries transient fetch errors (timeouts, `5xx`) with backoff up to 5 times before rejecting the record with `fetch_failed`. `POST /retry` restarts failed records only.
-- **Auth.** Harvester calls Grimoire with a bearer token issued per Harvester instance; Grimoire fetches files with a token Harvester issues, or short-lived signed URLs in the manifest.
-- **Versioning.** The path carries the major version (`/api/ingest/v1`) and the manifest carries `manifest_version`. Within v1, changes are additive; Harvester must ignore unknown response fields, and Grimoire rejects unknown required fields with `422`.
+- **Atomicity per record.** A record is stored completely or not at all.
+- **Retries.** Grimoire retries transient fetch errors (timeouts, `5xx`) with backoff, up to 5 times. After that it rejects the record with `fetch_failed`.
+- **Auth.** Harvester calls Grimoire with a bearer token issued per Harvester instance. Grimoire fetches files with a token Harvester issues, or with short-lived signed URLs in the manifest.
+- **Versioning.** Within v1, changes are additive. Harvester must ignore unknown response fields, and Grimoire rejects unknown required fields with `422`.
 
 **Error codes (stable):** `manifest_invalid`, `payload_conflict`, `payload_too_large`, `unauthorized`, `hash_mismatch`, `size_mismatch`, `fetch_failed`, `unsupported_media_type`, `identifier_missing`, `notice_target_unknown`.
 
 ### Conformance kit
 
-The kit is what lets Harvester be developed elsewhere: it can be built and tested against the contract with no running Grimoire.
+The kit lets Harvester be built and tested against the contract with no running Grimoire, and the other way round.
 
 | Piece | Path in the Grimoire repo | Used by |
 | --- | --- | --- |
-| OpenAPI spec | `contracts/payload/v1/openapi.yaml` | both; generate clients and servers from it |
+| OpenAPI spec | `contracts/payload/v1/openapi.yaml` | both |
 | Manifest JSON Schema | `contracts/payload/v1/manifest.schema.json` | Harvester validates before sending |
-| Fixtures (\~12 payloads) | `contracts/payload/v1/fixtures/` | both: valid single and multi-record, XML + PDF, raw-body XML, correction, retraction, hash mismatch, duplicate, oversize, unknown field |
+| Fixtures (~12 payloads) | `contracts/payload/v1/fixtures/` | both (list below) |
 | Mock Grimoire | `grimoire contract mock payload --port 8099` | Harvester's CI: accepts payloads, fetches files, returns scripted outcomes |
 | Mock Harvester file server | `grimoire contract mock files --dir fixtures/` | Grimoire's CI |
 | Conformance suite | `pytest contracts/payload/v1/conformance/ --target <url>` | runs against either side's real implementation |
+| Package | `grimoire-contracts` (D33) | Harvester pins a version |
+
+The ~12 fixtures:
+- valid single-record and multi-record payloads;
+- XML + PDF;
+- raw-body XML;
+- a correction and a retraction;
+- a hash mismatch;
+- a duplicate;
+- an oversize payload;
+- an unknown field.
+
+The two prototype articles are the first real fixtures:
+- **Modern:** a 2025 Progress in Nuclear Energy article with structured XML, PDF, figures and a supplement.
+- **Old:** a 2003 article with raw XML, PDF and page slices.
 
 ### Milestones and gates
 
-- [ ] **H1 · Contract draft:** OpenAPI, JSON Schema and fixtures reviewed by Rodrigo; frozen as `v1.0-draft` for Harvester development to start.
-- [ ] **H2 · Kit:** mock Grimoire, mock file server and conformance suite pass against each other in CI.
-- [ ] **H3 · Grimoire implementation:** `/api/ingest/v1` on Postgres (needs R2's S1); all fixtures give their expected outcomes; re-sending every fixture changes nothing.
-- [ ] **H4 · Local sources:** `grimoire ingest` and Zotero import go through the same manifest path; the v1 ingest tests still pass.
-- [ ] **H5 · Real Harvester:** the Elsevier channel end to end at an institutional site; conformance suite green against the real Harvester; `v1.0` of the contract tagged.
+- [ ] **H0 · Port the prototype** `human`: Harvester repo created; `elsevier_access` moved into the layout above with no new features. `harvester inventory` runs for the three target journals (D45) and reproduces the prototype's counts for them. A Harvester test forbids importing Grimoire code. Secrets come only from config.
+- [ ] **H1 · Contract draft** `human`: OpenAPI, JSON Schema and fixtures reviewed by Rodrigo; frozen as `v1.0-draft`.
+- [ ] **H2 · Kit** `auto`: mock Grimoire, mock file server and conformance suite pass against each other in CI; `grimoire-contracts` published.
+- [ ] **H3 · Grimoire implementation** `auto`: `/api/ingest/v1` on Postgres (needs S1). Every fixture gives its expected outcome; re-sending every fixture changes nothing; the D30 ledger reconciles.
+- [ ] **H4 · Local sources** `auto`: `grimoire ingest` and the Zotero import go through the same manifest path; the v1 ingest tests still pass.
+- [ ] **H5 · Real Harvester** `site`: the three journals end to end at the institutional site; conformance suite green against the real Harvester; XML kind measured per journal and year; contract `v1.0` tagged.
 
 ### Open questions
 
-- [ ] What does Harvester produce today, and how far is it from manifest v1?
-- [ ] Does Harvester expose files over HTTPS, or does Grimoire need to read a shared directory for SFTP-delivered files?
-- [ ] Which XML profiles do the first publishers deliver (JATS, Elsevier, Springer)?
+- [ ] Does Harvester serve files over HTTPS, or does Grimoire read a shared directory for SFTP-delivered files?
+- [ ] Which XML profiles do later publishers deliver (JATS, Springer)?
 - [ ] How long must Harvester keep `rejected` payloads for inspection before deleting?
 - [ ] Does the site allow one HTTPS call from the DMZ host inward? If not, its edge stays on `poll`.
-- [ ] Are Elsevier and ScienceDirect one adapter (same API, key and institutional token)?
 - [ ] Which publisher is second, to test whether a config-only adapter is enough?
 
-## R2 · Storage, RAG and cartography
+## R2 · Storage, retrieval and cartography
 
-R2 is Grimoire's core: it stores literature at every granularity with full provenance, builds the search indexes and the corpus map, and serves everything through contract C2, the Retrieval API.
+R2 is Grimoire's core. It stores literature at every granularity with provenance, builds the search indexes and the corpus map, and serves everything through contract C2.
 
 ### Boundary
 
@@ -394,31 +592,37 @@ R2 is Grimoire's core: it stores literature at every granularity with full prove
 | --- | --- | --- |
 | Provides | C2 · Retrieval API | search results, items, full text at any granularity, provenance, map nodes, files |
 | Consumes | C1 · Payload API | manifests and files from Harvester or local ingest paths |
-| Consumes | C3 · LLM port | dedup judging, metadata fallback, `curated` search, map summaries |
-| Consumes | C4 · Job contract | parsing, OCR, chunk embedding, map builds, run as batch jobs |
+| Consumes | C3 · LLM port | dedup judging, metadata fallback, `curated` search, contextual chunk prefixes, map summaries, eval labels |
+| Consumes | C5 · Decision port | region membership, edge filtering, entity mentions, section types, passage pre-filter |
+| Consumes | C4 · Job contract | extraction, chunking, embedding, training, map builds, run as batch jobs |
 
-R2 owns Postgres and the file store; no other region writes to them. Query-time work that must be fast (embedding one query, reranking \~50 passages) runs inside Grimoire, not through runners.
+R2 owns Postgres and the file store; no other region writes to them. Query-time work that must be fast runs inside Grimoire, not through runners:
+- embedding one query with the CPU query encoder (D43);
+- reranking ~50 passages.
 
 ### Contract C2 · Retrieval API
 
-An HTTP JSON API is the canonical interface; the MCP server is a thin adapter that maps each tool onto one endpoint, so any future consumer (a chatbot, a web UI) uses the same contract Claude Code does. Base path: `/api/v2`. Read-only.
+An HTTP JSON API is the canonical interface. The MCP server is a thin adapter that maps each tool onto one endpoint (D17). Base path: `/api/v2`. Read-only. Reachable only inside the site network (D37).
 
 | Endpoint | Returns | MCP tool |
 | --- | --- | --- |
 | `POST /search` | ranked evidence units with provenance | `search` |
 | `GET /items/{item_id}` | metadata, identifiers, relations, available files and artifacts | `get_item` |
-| `GET /items/{item_id}/content?granularity=abstract\|section\|pages\|full&ref=` | text at the requested granularity, with page spans | `get_content` |
+| `GET /items/{item_id}/content?granularity=abstract\|section\|pages\|full&ref=` | text at the requested granularity, with anchors | `get_content` |
 | `GET /items/{item_id}/structure` | section and chapter tree | `get_document_structure` |
 | `GET /items/{item_id}/related?kind=` | preprint chain, editions, parts, semantic neighbours | `list_related` |
 | `GET /items/{item_id}/citation?style=bibtex` | a formatted citation | `get_citation` |
+| `GET /items/{item_id}/citations?direction=out\|in` | citing / cited items, with citing sentences | `citations` |
 | `GET /provenance/{unit_id}` | the full chain: unit → artifact → file → item, plus derivations | `provenance` |
-| `GET /files/{sha256}` | the stored file (PDF, EPUB, XML); `#page=N` links work in viewers | (link only) |
+| `GET /files/{sha256}` | the stored file; `#page=N` links work in viewers | (link only) |
 | `GET /tags`, `GET /collections` | the library's tags and collection tree | `list_tags`, `list_collections` |
 | `GET /map/locate?q=` | the map regions a question falls in | `map_locate` |
 | `GET /map/nodes/{node_id}` | a region's summary, key papers, entities, neighbours, children | `map_node` |
-| `GET /items/{item_id}/citations?direction=out\|in` | citing / cited items | `citations` |
 
-Every one of v1's ten MCP tools keeps a home, so Claude Code on the NAS loses nothing: `get_snippets` becomes `search` with `unit: passage` and an item filter, `get_full_text` becomes `get_content`, and `find_by_tag` becomes `tag` and `collection` filters on `search`.
+Every one of v1's ten MCP tools keeps a home:
+- `get_snippets` becomes `search` with `unit: passage` and an item filter.
+- `get_full_text` becomes `get_content`.
+- `find_by_tag` becomes `tag` and `collection` filters on `search`.
 
 **Search request:**
 
@@ -446,165 +650,380 @@ Every one of v1's ten MCP tools keeps a home, so Claude Code on the NAS loses no
     "score": 0.83,
     "scores": {"bm25": 12.4, "dense": 0.71, "rerank": 0.83},
     "item": {"id": "0191ab…", "doi": "10.13182/NSE…", "title": "…", "authors": ["…"], "year": 2011, "venue": "Nuclear Science and Engineering", "flags": []},
-    "provenance": {"chunk_id": "0192f2…", "section": "3.2 Dancoff factors", "pages": [7, 8], "artifact": {"id": "…", "tool": "publisher-xml", "tool_version": "1"}, "file": {"sha256": "…", "media_type": "application/pdf", "url": "/api/v2/files/…#page=7"}}
+    "provenance": {
+      "chunk_id": "0192f2…",
+      "anchor_level": "page",
+      "section": "3.2 Dancoff factors",
+      "pages": [7, 8],
+      "artifact": {"id": "…", "tool": "publisher-xml", "tool_version": "1"},
+      "file": {"sha256": "…", "media_type": "application/pdf", "url": "/api/v2/files/…#page=7"}
+    },
+    "models": {"embedder": "…@rev", "reranker": "…@rev"}
   }],
   "withheld": {"count": 14, "unit_ids": ["…"]},
   "usage": {"llm_calls": 0, "latency_ms": 412}
 }
 ```
 
-**Rules:** every result carries `provenance` down to a file and page range; `withheld` lists what filters or the `curated` LLM removed so a consumer can widen; `unit` may be `passage`, `item` or `map_node`; retracted items carry `flags: ["retracted"]`. The retrieval eval set (seeded from the v1 20-query oracle) is part of the contract's acceptance.
+**Rules:**
+- **Provenance.** Every result carries it, down to the most specific anchor available (D29). `anchor_level` is one of `page`, `paragraph`, `section` or `item`. `pages` is present only when the source has pages.
+- **Withheld.** `withheld` lists what filters, the per-item cap or `curated` removed, so a consumer can widen.
+- **Units and flags.** `unit` may be `passage`, `item` or `map_node`. Retracted items carry `flags: ["retracted"]`.
+- **Acceptance.** The E0 eval set is part of the contract's acceptance.
 
 ### Data model and provenance
 
-Postgres (approved, D7) with pgvector and ParadeDB pg\_search holds everything; the v1 invariants that tests check today become constraints the database enforces. Each table is reviewed with Rodrigo as the S1 migration is written.
+Postgres (D7) with pgvector and ParadeDB pg_search (D8, tested in S0). The v1 invariants that tests check today become constraints the database enforces. Each table is reviewed with Rodrigo as the S1 migration is written.
 
 | Entity | Holds | Notes |
 | --- | --- | --- |
 | `items` | one bibliographic work | `source_tier` (personal / institutional), `identifiers` (DOI, PII, OpenAlex, ISBN), `flags` (retracted, corrected) |
 | `files` | content hash, media type, size, storage URI, `license_id`, `received_via` (payload ID) | an item can have several files and several versions of one role |
-| `payloads` | C1 deliveries | manifest, status, per-record outcomes |
-| `item_artifacts` | derived outputs: TEI, Markdown, OCR text, MathML→LaTeX | unique on (input hash, tool, tool version): a re-parse is a new row, never an overwrite |
-| `chunks` | retrievable passages | NOT NULL `artifact_id`, `page_start`, `page_end`; optional `bbox`, `section`, `section_type` |
-| `item_embeddings`, `chunk_embeddings` | vectors | `vector(768)` / `halfvec(1024)`; model name + version per row |
-| `item_relations` | dedup, editions, parts, citations | citations from publisher XML, OpenAlex, TEI |
-| `entities`, `entity_mentions` | nuclides, codes, facilities, benchmarks, materials | dictionary-first extraction |
+| `payloads` | C1 deliveries | manifest, status, per-record outcomes (the D30 ledger) |
+| `item_artifacts` | derived outputs: TEI, Markdown, OCR text, MathML → LaTeX, formula and table crops | unique on (input hash, tool, tool version); a re-parse is a new row, never an overwrite |
+| `chunks` | retrievable passages | NOT NULL `artifact_id`, `anchor_level`, `section_path` (empty only when `anchor_level = item`); nullable `page_start`, `page_end`, `bbox`, `paragraph_index`; `section_type`; `context_prefix` (E3) |
+| `embedding_models` | registry of models that produced vectors | name, revision, dimension, role (paper / chunk / query), status (active / retired) (D31) |
+| `item_embeddings`, `chunk_embeddings` | vectors | `model_id` FK; `halfvec` of the model's dimension, enforced by check (D31) |
+| `item_relations` | dedup, editions, parts, citations | citations from publisher XML, OpenAlex, TEI; citing sentence stored on the edge |
+| `entities`, `entity_mentions` | nuclides, codes, facilities, benchmarks, materials | dictionary-first; normalized forms feed BM25 (E4) |
 | `map_nodes`, `map_memberships` | cartography | per map build, with stable node IDs |
-| `derivations` | links any derived unit (map summary, curated passage) to its source chunks and the `llm_call_id` that produced it | the provenance spine for LLM outputs |
-| `llm_calls` (R3), `tasks` / `jobs` (R4) | logs and queues owned by those regions' code | same database, separate schema |
+| `derivations` | links any derived unit (map summary, curated passage, context prefix) to its source chunks and the `llm_call_id` or `decision_call_id` that produced it | the provenance spine for model outputs |
+| `llm_calls`, `decision_calls` (R3); `tasks` / `jobs` (R4) | logs and queues owned by those regions' code | same database, separate schemas |
 
-**Provenance chain (D25):** paragraph or chunk → section or chapter → file (sha256) → paper or book, plus the page range when the source has pages. Each chunk also records the artifact it came from (tool, version, input hash). LLM-derived units add → derivation → source chunks + LLM call.
+**Provenance chain (D29).** The most specific anchor available, degrading gracefully:
 
-**Section, not page, is the anchor:** publisher XML has section structure but no page breaks, and book chapters are what readers cite. So every chunk carries its section or chapter path, and text parsed from a PDF also carries its pages. No matching of XML text to PDF pages is needed.
+1. Page range, plus bbox when known.
+2. Paragraph.
+3. Section or chapter path.
+4. Item: title and authors.
 
-**Metadata precedence:** manual edits, then publisher metadata from C1, then Crossref, arXiv, Open Library, GROBID, and the LLM fallback last. On a merge each field keeps its highest-ranked source, as in v1.
+Every chunk also resolves to its artifact (tool, version, input hash), its file (sha256) and its item. LLM-derived units add a derivation, which leads to the source chunks and the model call.
+
+**Section is the main anchor.** Publisher XML has section structure but no page breaks, and book chapters are what readers cite. So every chunk carries its section or chapter path when one exists, and text parsed from a PDF also carries its pages. No matching of XML text to PDF pages is needed.
+
+**Metadata precedence:**
+
+1. Manual edits.
+2. Publisher metadata from C1.
+3. Crossref, arXiv and Open Library.
+4. GROBID.
+5. The LLM fallback, last.
+
+On a merge, each field keeps its highest-ranked source, as in v1.
 
 **Invariants** (v1 numbering kept):
 
 | # | Invariant | Enforced by |
 | --- | --- | --- |
-| 1 | items + merge\_history = ingest records | trigger + test |
+| 1 | every ingest record ends in exactly one outcome, and outcome counts reconcile with `items`, `merge_history` and `files` (D30) | trigger + test |
 | 2 | no two live files share `sha256` | unique index |
 | 3 | symmetric relations | deferred constraint trigger |
-| 4 | embedding dimensions | column type |
+| 4 | every vector's dimension equals its model's registered dimension (D31) | check constraint |
 | 5 | re-ingest is a no-op | unique keys on payload ID and file hash |
 | 6 | dedup oracle precision and recall ≥ 0.95 | oracle test |
 | 7 | papers with a DOI have a venue | check constraint |
 | 8 | search index in step with rows | same-row index (structural) |
 | 9 | `non_duplicate_pairs.a_id < b_id` | check constraint |
 | 10 | no orphan chunks | foreign key, `ON DELETE CASCADE` |
-| 11 | every chunk resolves to a file and page range | NOT NULL foreign keys + check |
+| 11 | every chunk resolves to an artifact, a file and an item, and its `anchor_level` matches the anchor fields it has (D29) | NOT NULL foreign keys + check |
 | 12 | every derived unit lists at least one source chunk | trigger |
 | 13 | an artifact is never overwritten | unique key on (input hash, tool, version) |
+| 14 | no institutional-tier row exists in a personal deployment (D37) | check on `source_tier` against the deployment profile |
 
 ### Processing pipeline
 
-Every step after storage is a versioned task submitted through R4, so the same pipeline runs on the NAS, an institutional HPC or AWS, and any step can be re-run with a new tool version without touching the others.
+Every step after storage is a versioned task submitted through R4. The same pipeline runs on the NAS, the HPC or AWS, and any step can be re-run with a new tool version without touching the others.
 
-1. **Store** (in Grimoire, synchronous with C1): files hashed and stored, item created or merged using publisher metadata.
-2. **Extract** (tasks): pick the best source per item, as in the table below.
-3. **Chunk** (task): section-aware chunks from the chosen artifact, each with page span and section type.
-4. **Embed** (task): SPECTER2 per item, BGE-M3 per chunk (model chosen on the eval set before the large backfill, D26). An item with no abstract, common among old scans, embeds its first ~500 words and is flagged for review.
-5. **Enrich** (tasks): entity mentions, citation links, map placement.
-6. **Index** (in Grimoire): collector loads outputs; search indexes update in the same transaction.
+1. **Store** (in Grimoire, synchronous with C1): files hashed and stored; item created or merged using publisher metadata.
+2. **Extract** (extraction service or job, D35): pick the best source per item (table below).
+3. **Chunk** (task): section-aware chunks from the chosen artifact, each with its anchor (D29) and section type.
+4. **Contextualize** (task, E3): title and section path always; an LLM-written context line when E3 adopts it.
+5. **Embed** (task): paper vectors and chunk vectors with the models chosen by E1 (D41). An item with no abstract (common among old scans) embeds its first ~500 words for its paper vector and is flagged for review.
+6. **Enrich** (tasks): entity mentions, citation links with citing sentences, map placement.
+7. **Index** (in Grimoire): the collector loads outputs; search indexes update in the same transaction.
 
 | Content | Body and equations from | Metadata and references from |
 | --- | --- | --- |
 | Structured publisher XML | XML; MathML converted to LaTeX | XML + OpenAlex / Crossref |
-| Born-digital PDF, no XML | body extractor (Marker or Docling, by measurement) | GROBID |
-| Scanned back issues | OCR only on pages without a text layer (ocrmypdf + Tesseract as the baseline; Mistral OCR or an open VLM, by measurement); page images and the searchable PDF kept as artifacts | OpenAlex / Crossref by DOI; GROBID fallback |
+| Born-digital PDF, no XML | body extractor (Docling, Marker or MinerU, by measurement) | GROBID |
+| Scanned back issues | OCR on pages without a text layer (ocrmypdf + Tesseract baseline; a VLM by measurement); formula crops via PaddleOCR; page images and the searchable PDF kept as artifacts | OpenAlex / Crossref by DOI; GROBID fallback |
 | Raw-body XML | weak text, used to check OCR output | as above |
+| Tables | Camelot with a detected table region, or PaddleOCR table recognition | — |
 
-GROBID flattens equations (`∫_{Ec}^{∞} σ_R(E) dE/E` came out as `∞ Ec σ R (E) dE E` in our TEI), so it is never the equation source.
+GROBID flattens equations: `∫_{Ec}^{∞} σ_R(E) dE/E` came out as `∞ Ec σ R (E) dE E` in our TEI. So it is never the equation source.
 
-**Test sets:** a parser set (\~50 papers: modern, equation-heavy, 1970s–80s scans) and an old-page set (100–200 hand-checked pre-XML pages), scored on text edit distance, normalized-LaTeX equation match and reading order.
+**Extraction evidence so far (May 2026 bake-off, one 2003 Progress in Nuclear Energy article):**
 
-**OCR baseline (measured 2026-04-21):** ocrmypdf + Tesseract read a 56-page 1982 NSE scan in 38 s (170 s CPU). Prose, title, authors and DOIs came out clean; Greek letters and math were mangled. That scan is the first page of the old-page set, and any OCR candidate must beat this baseline on equations.
+| Tool | Result |
+| --- | --- |
+| PaddleOCR | best formula recognition; needs notation normalization (`\mathbf{k}_{e f}` → `k_{eff}`) |
+| PaddleOCR tables | reconstructed Table 2 with numeric cells intact |
+| Camelot | clean when given the table area |
+| pdfplumber | gives exact word coordinates |
+| Pix2tex | worse than PaddleOCR |
+| Marker, Docling, MinerU | failed to install on macOS; untested, re-test on the Linux HPC |
 
-**PDF → structured XML model (Exploration, own repository):** fine-tune an open vision-language model on recent page images paired with publisher XML, degraded to look like scans. Starts only if every off-the-shelf tool falls short on the old-page set, and only after the TDM agreements are checked for training rights.
+**Test sets.** Scored on text edit distance, normalized-LaTeX equation match and reading order:
+- **Parser set:** ~50 papers, covering modern, equation-heavy and 1970s–80s scans.
+- **Old-page set:** 100–200 hand-checked pre-XML pages.
 
-### Search architecture
+The bake-off article and the modern prototype article seed both sets.
 
-Search is two-stage — find candidate papers, then search only their passages — which keeps one Postgres instance fast at \~1M papers without an approximate index over \~50M chunks.
+**OCR baseline (measured 2026-04-21).** ocrmypdf + Tesseract read a 56-page 1982 NSE scan in 38 s (170 s CPU). Prose, title, authors and DOIs came out clean; Greek letters and math were mangled. Any OCR candidate must beat this baseline on equations.
 
-1. **Paper stage:** BM25 over title, abstract and full text (pg\_search) plus SPECTER2 paper vectors (pgvector HNSW), fused with RRF (k = 60, as in v1); filters apply here. Output: \~200 candidate papers.
-2. **Passage stage:** BGE-M3 chunk vectors and BM25 restricted to the candidates' chunks, compared exhaustively; RRF again.
-3. **Rerank** (`filtered`, `curated`): cross-encoder over the top \~50 passages, then at most `per_item_max` per paper.
-4. **LLM curation** (`curated` only, via C3): query rewrite or split, map routing, relevance judgment, trimming passages to the relevant sentences.
+**PDF → structured XML model (*Exploration*, own repository).** Fine-tune an open vision-language model on recent page images paired with publisher XML, degraded to look like scans. Training rights are settled (D38). This starts only if every off-the-shelf tool falls short on the old-page set.
 
-| Mode | Steps | Latency target (institutional server, first guess) |
-| --- | --- | --- |
-| `raw` | 1–2 | < 200 ms |
-| `filtered` | 1–3 | < 1.5 s |
-| `curated` | 1–4 | < 15 s |
+### Retrieval layers
 
-`curated` returns evidence, never prose answers, and reports what it withheld. Each mode has its own recall oracle; `curated` must beat `filtered` by a stated margin to justify its cost, and degrades to `filtered` (with a flag) when the LLM budget is exhausted.
+Search is layered (D42). Each layer is measured on its own and can be replaced without touching the others.
 
-### Cartography layer (Exploration)
-
-Hypothesis: a hierarchical map of the corpus, built mostly from the graph scholarly literature already has, gives GraphRAG's big-picture answers and query routing at a small fraction of GraphRAG's indexing cost.
-
-| Approach | Graph built from | LLM cost at indexing | Fit here |
+| Layer | What it does | Runs where | Modes |
 | --- | --- | --- | --- |
-| Microsoft GraphRAG | LLM entity and relation extraction on every chunk, then community summaries | one call per chunk (tens of billions of tokens at \~50M chunks) | too costly at institutional scale; possible on the personal library |
-| LazyGraphRAG | noun-phrase concept graph; LLM work deferred to query time | about the same as vector RAG | worth a pilot |
-| HippoRAG 2 | knowledge graph + personalized PageRank at query time | per-chunk extraction | pilot on one journal only |
-| RAPTOR | recursive clustering + summaries of chunks | one call per cluster | ideas reused in the map |
-| **Cartography (proposed)** | citations + SPECTER2 similarity + dictionary entities, clustered into a hierarchy; LLM summaries per region only | thousands of calls | primary candidate |
+| L0 · Map | route a question to map regions; serve big-picture answers from region summaries | offline build on the HPC; lookup on the server | `curated` (routing), `map_*` endpoints |
+| L1 · Papers | domain BM25 over title, abstract, full text and citing sentences, plus paper vectors (pgvector HNSW), fused with RRF (k = 60, as in v1); one-hop citation expansion (E6); filters apply here. Output: ~200 candidate papers | server; ANN index over ~1.4M paper vectors only | all |
+| L2 · Passages | contextualized chunks (E3) of the candidate papers, BM25 + chunk vectors compared exhaustively (~10k chunks per query), RRF again | server CPU, no chunk ANN index | all |
+| L3 · Rerank | cross-encoder over the top ~50 passages, then at most `per_item_max` per paper | server; a GPU service if latency needs it | `filtered`, `curated` |
+| L4 · Curate | LLM via C3: query plan, relevance judgment, passage trimming; a decision-model pre-filter via C5 cuts LLM calls; reports what it withheld | gateway | `curated` |
 
-**Structure:** Field → Subfield → Topic region → Paper → Section → Passage. Each map node holds an LLM-written summary, defining papers, key entities, time span and neighbouring regions; summaries record their sources in `derivations`.
+| Mode | Layers | Latency target (institutional server, first guess) |
+| --- | --- | --- |
+| `raw` | L1–L2 | < 200 ms, with the CPU query encoder (D43) |
+| `filtered` | L1–L3 | < 1.5 s |
+| `curated` | L0–L4 | < 15 s |
 
-**Inputs:** citations (publisher XML, OpenAlex, TEI; DOI-less references need fuzzy matching), paper embeddings, and dictionary-matched entities (nuclides, reactors and facilities, codes such as MCNP, Serpent, OpenMC, MOOSE, RELAP, benchmarks such as ICSBEP and IRPhE, materials), with an LLM only for ambiguous mentions.
+Query embedding sits inside the `raw` budget, so it runs on the server's CPU with a small query encoder aligned to the document encoder (D43, E7). A gateway embedding call takes 190 ms – 1.5 s, which already breaks `raw`. It stays a fallback only.
 
-**Citation build:** DOIs are normalized (resolver prefix stripped, lowercased), self-citations are skipped, and a re-run adds nothing. Each build reports edges added, references whose DOI is not in the corpus, and references with no DOI; the last two counts size the fuzzy matching (#19) needs.
+`curated` returns evidence, never prose answers, and reports what it withheld. Each mode has its own recall oracle. `curated` must beat `filtered` on E0 by a margin agreed after E2 (Q11), and it degrades to `filtered`, with a flag, when the LLM budget is exhausted.
 
-**Uses:** routing for `curated`; big-picture questions answered from region summaries plus key papers; `map_locate` and `map_node` in C2 for agents to browse.
+**Why this shape (evidence from the 2026-12 literature survey):**
+- **Papers first, then passages.** In LitSearch, full text hurt dense paper retrieval while BM25 over full text helped, which supports L1 → L2.
+- **Rerank and curate are the largest measured wins:**
+  - Removing the reranker cut OpenScholar's citation F1 from 47.9 to 28.2.
+  - PaperQA2's per-chunk LLM scoring was its most significant ablation (p < 0.001).
+  - Anthropic's contextual retrieval cut retrieval failures by 49% without a reranker and by 67% with one.
+- **Graph and tree indexes don't help on fact retrieval.** GraphRAG, RAPTOR and LightRAG lose to plain vector search with reranking there, and help only on global or multi-step questions. That's why L0 is a router, not the main index.
 
-**Maintenance:** new papers join their nearest region at ingest; the full map is rebuilt periodically as an R4 job (graph clustering in igraph or graph-tool). Node IDs carry over between builds by membership overlap.
+### Retrieval experiments
 
-**Exit criteria:** on a pilot journal, map routing improves `curated` recall@10 over `filtered`, and domain readers judge region summaries accurate on a sample of 30. Rodrigo's earlier cartography notes get folded in when found.
+The retrieval design is open (D40). Each experiment compares against the current baseline on E0 and ships only if it wins. The expected gains below are from published results, and our domain may differ.
+
+| # | Experiment | Expected gain | Cost | Gate |
+| --- | --- | --- | --- | --- |
+| E0 | **Domain eval set and harness** (below) | makes every other gain measurable | ~$300 API + Rodrigo's review | `human` |
+| E1 | **Embedder choice:** the shortlist on E0, on the GPU cluster | baseline; picks the D41 model | tens of GPU-hours | `auto` + `human` sign-off |
+| E2 | **Reranker:** off-the-shelf first, then a cross-encoder trained on LLM relevance labels (20–50k queries × 20–30 candidates, graded labels, RankNet-style loss) | +3–8 nDCG@10 over off-the-shelf | $0.5–2k API + 10–20 H200-hours | `auto` |
+| E3 | **Contextualized chunks:** title + section path (free), then an LLM-written context line per chunk, in both BM25 and vectors | −35–49% retrieval failures (Anthropic) | free → ~$11k via gateway, or days of batch on the GPU cluster with an open model | `auto`; fixes the chunk format before backfill (D41) |
+| E4 | **Domain BM25:** analyzer that normalizes nuclides (U-235 / 235U / uranium-235), alloy and formula variants (Zr-2.5Nb, Cr2O3), code names (MCNP6, Serpent 2); entity fields from the dictionary | unmeasured; likely large on exact-term questions | low | `auto`, on E0's exact-term slice |
+| E5 | **Embedder fine-tune:** contrastive training on citing sentence → cited paper, title → abstract, heading → section, and LLM-generated questions with round-trip filtering; hard negatives mined by a teacher, dropping any scoring above 95% of the positive; Matryoshka loss | +5–10 nDCG@10 (GPL, Promptagator on science sets) | 20–60 H200-hours | `auto` |
+| E6 | **Citation signals:** one-hop citation expansion in L1; citing sentences indexed as text on the cited paper; fuzzy matching for DOI-less references (#19) | recall gain (PaperQA2, p = 0.022) | low | `auto` |
+| E7 | **Compression and CPU query encoder:** shorter vectors + int8 (or binary with rescoring); a small query encoder distilled to match the document encoder | −1–3% quality for 4–30× less storage; CPU queries in ~5–15 ms | 30–50 H200-hours | `auto` |
+| E8 | **Map routing for `curated`** (*Exploration*) | cartography's exit criteria | thousands of LLM calls | `human` |
+| E9 | **HippoRAG 2 on the pilot journal** (*Exploration*): personalized PageRank over a knowledge graph, for multi-step questions | beat dense on multi-step questions in its paper | billions of LLM tokens at pilot scale | `human` |
+
+**Deferred, with reasons:**
+- **Corpus-wide multi-vector search (ColBERT-style).** About 160–860 GB at 60M chunks, for a small gain over the reranker. It may return as an L3 option computed only for candidates.
+- **Learned sparse retrieval (SPLADE).** Ai2 tested it and dropped it.
+- **Full GraphRAG indexing.** A non-goal.
+- **Query rewriting (HyDE, reasoning rewrites).** Up to +12 nDCG on reasoning-heavy questions, at one LLM call. Left to the client, through MCP.
+
+**E0 · domain eval set:**
+- **Queries:** 300–500 in all.
+  - Citing sentences from the corpus, with the cited paper as the answer.
+  - LLM-drafted questions from real sections, reviewed by Rodrigo.
+  - v1's 20 oracle queries (#3).
+  - About 50 hand-written queries on exact terms: nuclides, codes, facilities, benchmarks.
+  - A paraphrased subset with no word overlap with the answer.
+- **Corpus:** the three target journals plus the personal library. The personal-library part lives only on the NAS, and the institutional part only inside the institution (D37).
+- **Labels:** pool the top 50 from every system variant, label with an LLM on a 0–3 scale (UMBRELA-style), and hand-check ~100 judgments to measure agreement.
+- **Splits:**
+  - by paper, with citing and cited papers on the same side;
+  - a held-out test split that's never tuned on;
+  - a second test made of a held-out journal or year range.
+- **Harness:** `grimoire eval retrieval --config <variant>`. It reports:
+  - recall@10 and nDCG@10, at paper and passage level;
+  - unique papers in the top k;
+  - latency p50 and p95;
+  - 95% confidence intervals, by bootstrap over queries;
+  - SciFact and SCIDOCS as public regression checks.
+
+**E1 · embedder shortlist.** All are non-Chinese in origin, including their base models. Licences were checked on 2026-12-03, and non-commercial ones are acceptable (D39). Download requests list pinned revisions.
+
+| Model | Base | Size | Licence | Role in the eval |
+| --- | --- | --- | --- | --- |
+| `nvidia/llama-embed-nemotron-8b` | Llama-3.1-8B | 7.5B, 4096-d | NSCL v1 (research only) | main contender; teacher candidate |
+| `nvidia/Nemotron-3.5-Embed-8B` / `-1B` | Ministral-3 | 8.4B / 1.6B | OpenMDW-1.1 | main contenders, permissive |
+| `nvidia/NV-Embed-v2` | Mistral-7B | 7.9B, 4096-d | CC-BY-NC-4.0 | reference (declares training on MTEB data) |
+| `intfloat/e5-mistral-7b-instruct` | Mistral-7B | 7.1B, 4096-d | MIT | established reference |
+| `ibm-granite/granite-embedding-english-r2` | ModernBERT (IBM) | 149M, 768-d | Apache-2.0 | small, fast; student candidate |
+| `ibm-granite/granite-embedding-small-english-r2` | ModernBERT (IBM) | 47M | Apache-2.0 | query-encoder candidate (E7) |
+| `google/embeddinggemma-300m` | Gemma 3 | 308M, 768-d | Gemma terms | small reference |
+| `mixedbread-ai/mxbai-embed-large-v1` | BERT-large | 335M, 1024-d | Apache-2.0 | small reference |
+| `allenai/specter2` (+ `specter2_base`) | SciBERT lineage | 110M, 768-d | Apache-2.0 | paper-level vectors (v1's choice) |
+| `text-embedding-3-large` (gateway) | — | API, 3072-d | API | external reference |
+| Qwen3-Embedding 0.6B / 4B / 8B | Qwen3 | — | Apache-2.0 | reference only, run where allowed (D39): NAS, rented GPU, or the restricted workstation if approved |
+
+E2's rerankers:
+- `nvidia/Nemotron-3.5-Rerank-8B` / `-1B` (OpenMDW)
+- `ibm-granite/granite-embedding-reranker-english-r2` (Apache-2.0)
+- `mixedbread-ai/mxbai-rerank-large-v1` (Apache-2.0; v1 only, because v2 is Qwen-based)
+
+E7's multi-vector reference: `lightonai/LateOn` (ModernBERT, Apache-2.0).
+
+**Training our own models (D43).** Teachers label, students ship. At the pilot site:
+
+1. **Teacher labels.** On the HPC, `llama-embed-nemotron-8b`, the Nemotron-3.5 rerankers and gateway LLMs label pairs and mine hard negatives. If cybersecurity allows (Q9), Qwen3 on the restricted workstation labels too.
+2. **Students train on the GPU cluster.** Granite R2, a Nemotron-3.5-1B or a ModernBERT reranker learn from those labels (E2, E5).
+3. **Distillation.** A small CPU query encoder is distilled to match the chosen document encoder (E7).
+4. **Moving models.** Only non-Chinese students move between targets. A fine-tune of a Chinese base model never moves (D39c).
+
+**Storage at 60M chunks.** It decides compression in E7.
+
+| Format | Size |
+| --- | --- |
+| 4096-d fp16 | ~490 GB |
+| 1024-d fp16 | ~123 GB |
+| 1024-d int8 | ~61 GB |
+| 256-d int8 | ~15 GB |
+| 1024-d binary | ~8 GB |
+
+### Cartography layer (*Exploration*)
+
+**Hypothesis.** A hierarchical map of the corpus, built mostly from the graph scholarly literature already has, gives big-picture answers and query routing at a small fraction of GraphRAG's indexing cost.
+
+| Approach | Graph built from | LLM cost at indexing | Evidence and fit |
+| --- | --- | --- | --- |
+| Microsoft GraphRAG | LLM entity and relation extraction on every chunk, then community summaries | ~600B tokens at our scale | loses to RAG + rerank on fact retrieval (GraphRAG-Bench); non-goal |
+| LazyGraphRAG | noun-phrase concept graph; LLM work deferred to query time | about the same as vector RAG | vendor-only evidence; ideas reused |
+| HippoRAG 2 | knowledge graph + personalized PageRank at query time | ~47B tokens at full scale | the one graph method that beat strong dense retrieval; pilot only (E9) |
+| RAPTOR | recursive clustering + summaries of chunks | one call per cluster | underperforms dense in independent tests; not built |
+| **Cartography (proposed)** | citations + paper embeddings + dictionary entities, clustered into a hierarchy; decision models filter edges and memberships (C5); LLM summaries per region only | thousands of calls | primary candidate |
+
+**Structure:** Field → Subfield → Topic region → Paper → Section → Passage. Each map node holds:
+- an LLM-written summary;
+- defining papers and key entities;
+- its time span;
+- neighbouring regions.
+
+Summaries record their sources in `derivations`.
+
+**Inputs:**
+- **Citations:** from publisher XML, OpenAlex and TEI. DOI-less references need fuzzy matching (#19).
+- **Paper embeddings.**
+- **Dictionary-matched entities:**
+  - nuclides;
+  - reactors and facilities;
+  - codes such as MCNP, Serpent, OpenMC, MOOSE and RELAP;
+  - benchmarks such as ICSBEP and IRPhE;
+  - materials.
+- **Decision models (K2)** decide `region_membership`, `edge_keep` and `entity_mention`. Only their uncertain band goes to an LLM.
+
+**Citation build.**
+- DOIs are normalized: resolver prefix stripped, lowercased.
+- Self-citations are skipped, and a re-run adds nothing.
+- Each build reports:
+  - edges added;
+  - references whose DOI is not in the corpus;
+  - references with no DOI.
+
+  The last two counts size the fuzzy matching (#19) needs.
+
+**Uses:**
+- routing for `curated` (E8);
+- big-picture questions, answered from region summaries plus key papers;
+- `map_locate` and `map_node` in C2, for agents to browse.
+
+**Maintenance.** New papers join their nearest region at ingest. The full map is rebuilt periodically as an R4 job, using graph clustering in igraph or graph-tool. Node IDs carry over between builds by membership overlap.
+
+**Exit criteria.** Both must hold on the pilot journal:
+- Map routing improves `curated` recall@10 over `filtered`.
+- Domain readers judge region summaries accurate, on a sample of 30.
+
+Rodrigo's earlier cartography notes are folded in when found.
 
 ### Migrating the v1 library
 
-The 15,547-item personal library moves from SQLite to Postgres once; derived data that was never built (chunks, embeddings, TEI) is produced afterwards through R4 rather than migrated.
+The 15,547-item personal library moves from SQLite to Postgres once, on the NAS. Derived data that was never built (chunks, embeddings, TEI) is produced afterwards through R4, rather than migrated.
 
-- Carry over: items, identifiers, relations, merge history, collections, `non_duplicate_pairs`, file records (the 42 GB of files stay where they are; only their records move).
-- Rebuild, don't migrate: search indexes, chunks, embeddings, artifacts (only 2 TEI exist today).
-- Verify: row counts and a field-by-field comparison on a 500-item sample; the v1 oracles (metadata ≥ 97%, dedup P/R ≥ 0.95, hybrid recall@10 ≥ 90%) must hold after the rebuild.
-- The SQLite database is kept read-only until the comparison passes.
+- **Carry over:**
+  - items and identifiers;
+  - relations and merge history;
+  - collections;
+  - `non_duplicate_pairs`;
+  - file records. The 42 GB of files stay where they are; only their records move.
+- **Rebuild, don't migrate:** search indexes, chunks, embeddings and artifacts (only 2 TEI exist today).
+- **IDs:** v1 uses INTEGER keys; v2 uses UUIDv7. The migration keeps a `v1_id` column and an old → new ID map, so OPDS links and Zotero cross-references can be redirected.
+- **Verify:**
+  - row counts;
+  - a field-by-field comparison on a 500-item sample;
+  - the v1 oracles must hold after the rebuild: metadata ≥ 97%, dedup P/R ≥ 0.95, hybrid recall@10 ≥ 90%.
+- **Fallback:** the SQLite database is kept read-only until the comparison passes.
 
 ### Milestones and gates
 
-- [ ] **S1 · Postgres core:** schema reviewed table by table; invariants 1–13 enforced; v1 library migrated and verified.
-- [ ] **S2 · Retrieval API v2:** C2 OpenAPI spec frozen as draft; `raw` and `filtered` modes; MCP adapter; Claude Code can run the v1 research walkthrough through it; recall and latency measured.
-- [ ] **S3 · Pipeline as tasks:** extract, chunk and embed run as C4 jobs on the `local` runner; the real-library backfill completes; recall oracle re-run.
-- [ ] **S4 · Better sources:** publisher-XML path, body extractor and OCR chosen by the parser and old-page test sets.
-- [ ] **S5 · Institutional pilot journal:** one full journal archive through C1 → S3 on the HPC runner; publisher-XML coverage measured per year.
-- [ ] **S6 · `curated` mode:** needs R3's L4; beats `filtered` on the eval set by the agreed margin.
-- [ ] **S7 · Cartography:** exploration on the pilot journal; exit criteria met or closed with findings.
-- [ ] **S8 · Full corpus:** all oracles hold at scale.
+- [ ] **S0 · Postgres trial** `human`:
+  - The ParadeDB image runs on the NAS hardware, with pgvector and pg_search loaded.
+  - A smoke query works on each.
+  - The test suite has a Postgres fixture (containers in CI).
+  - `deploy/site-profile.example.yaml` is written.
+  - If pg_search won't run on the NAS CPU, a decision row picks the fallback.
+- [ ] **S1 · Postgres core** `human`:
+  - Schema reviewed table by table.
+  - Invariants 1–14 enforced.
+  - v1 library migrated and verified.
+  - All 309 v1 tests pass on Postgres, or are rewritten with Rodrigo's approval.
+- [ ] **S2 · Retrieval API v2** `auto` + `human`:
+  - C2 OpenAPI frozen as a draft.
+  - `raw` and `filtered` modes, and the MCP adapter.
+  - Claude Code runs the v1 research walkthrough (#2) through it.
+  - Recall and latency are measured on E0.
+- [ ] **S3 · Pipeline as tasks** `auto`:
+  - Extract, chunk, contextualize and embed run as C4 jobs on the `local` runner.
+  - The personal-library backfill completes.
+  - E0 is re-run.
+- [ ] **S4 · Better sources** `auto` + `human`: publisher-XML path, body extractor, OCR and formula recognition chosen by the parser and old-page test sets.
+- [ ] **S5 · Institutional pilot** `site`:
+  - The three target journals (D45) go through C1 → S3 on the HPC runners.
+  - Publisher-XML coverage is measured per journal and year.
+  - E0 is re-run at pilot scale.
+- [ ] **S6 · `curated` mode** `auto`: needs L5 and K2; beats `filtered` on E0 by the Q11 margin.
+- [ ] **S7 · Cartography** `human`: exploration on the pilot journals; exit criteria met, or closed with findings.
+- [ ] **S8 · Full corpus** `site`: all oracles hold at scale.
 
 ### Open questions
 
-- [ ] Can each target site's Postgres run pgvector and ParadeDB pg\_search?
-- [ ] Keep BGE-M3 for chunks, or switch (e.g. Qwen3-Embedding) before the large backfill? Decide on the S3 eval.
-- [ ] Which journal is the pilot (e.g. the full NSE archive)?
-- [ ] Should the retrieval eval set get a paraphrased-question set (no word overlap) to test semantic recall properly?
+- [ ] Can each target site's Postgres run pgvector and pg_search? (S0 answers it for the NAS.)
+- [ ] Q11: what margin must `curated` beat `filtered` by? Set after E2, from the measured spread.
 - [ ] Where are the earlier cartography-RAG notes?
+- [ ] For the institutional server, a GPU in the request path or not? It decides whether L3 runs on CPU and how large the reranker can be. Answered by E2 and E7 latency.
 
-## R3 · LLM inquiry
+## R3 · Model ports
 
-R3 gives Grimoire one way to ask an LLM a question, whether the model is reached directly (Anthropic API, Bedrock) or through a gateway (LiteLLM, internal models); contract C3 is the in-process port every Grimoire feature calls.
+R3 gives Grimoire one way to ask a model something. There are two ports with the same shape: features call named **tasks**, tasks call a provider-neutral **port**, and adapters implement the port.
+- **C3, the LLM port:** for text and structured generation.
+- **C5, the decision port:** for small classifiers that return a label and a confidence.
+
+Swapping a provider, gateway or model is configuration, never a code change in a feature.
 
 ### Boundary
 
-- **In scope:** text and structured-output generation for Grimoire's own tasks: dedup judging, metadata fallback, query rewriting, relevance judgment, passage trimming, map summaries, entity disambiguation, and VLM page OCR when an OCR tool is an LLM.
-- **Out of scope:** embeddings and rerankers (local models, owned by R2 and run in-process or through R4); answer generation for users (the query layer's job).
-- **Bulk work** (thousands of map summaries) still goes through C3, using a provider's batch API when the adapter supports it; R4 is not involved unless a local model is run on the HPC.
+- **In scope, C3.** Generation for Grimoire's own tasks:
+  - dedup judging and metadata fallback;
+  - query planning, relevance judgment and passage trimming;
+  - contextual chunk prefixes (E3);
+  - eval and training labels (E0, E2, E5);
+  - map summaries and entity disambiguation;
+  - VLM page OCR, if an OCR tool is an LLM.
+- **In scope, C5.** Fast classification:
+  - region membership and citation/similarity edge filtering;
+  - entity-mention checks;
+  - section types;
+  - passage pre-filtering.
+- **Out of scope:**
+  - Embedders and rerankers. These are retrieval models owned by R2: run in-process at query time, or as R4 jobs in batch.
+  - Answer generation for users. That's the query layer's job.
+- **Bulk work** (thousands of summaries, tens of thousands of labels) still goes through C3, using a provider's batch API where the adapter supports it. R4 is involved only when an open model runs on the HPC.
 
 ### Contract C3 · LLM port
-
-Two layers: Grimoire features call named **tasks**; tasks call a provider-neutral **completion port**; adapters implement the port. Swapping provider or gateway is configuration, never a code change in a feature.
 
 ```python
 # Task layer: what features call
@@ -623,92 +1042,136 @@ class CompletionPort(Protocol):
 | --- | --- |
 | Task definition | `name`, `version`, prompt template, input and output schemas (Pydantic → JSON Schema), `model_role`, eval set path |
 | `CompletionRequest` | `model_role`, `system`, `messages` (text and images), `output_schema` (optional), `max_tokens`, `temperature`, `cache_hints`, `request_id`, `task` + `task_version` |
-| `CompletionResponse` | `content`, `parsed` (validated against the schema), `usage` (input, output, cache read, cache write tokens), `model_id`, `stop_reason`, `latency_ms`, `provider_request_id` |
-| Model roles (config) | e.g. `judge`, `router`, `summarizer`, `ocr` → adapter + model ID per deployment |
+| `CompletionResponse` | `content`, `parsed` (validated against the schema), `usage` (input, output, cache-read and cache-write tokens), `model_id`, `stop_reason`, `latency_ms`, `provider_request_id` |
+| Model roles (config) | e.g. `judge`, `router`, `summarizer`, `labeler`, `ocr` → adapter + model ID per deployment |
 
-**Rules:** structured outputs are validated against the task's schema, with one repair retry before failing; every call has a `request_id` for idempotent retries; features never see provider-specific types.
+**Rules:**
+- Structured outputs are validated against the task's schema, with one repair retry before failing.
+- Every call has a `request_id`, so retries are idempotent.
+- Features never see provider-specific types.
 
 ### Adapters
 
-Two real adapters cover every target named so far, plus a fake for tests; Grimoire does not depend on the LiteLLM library itself (this supersedes D10).
-
 | Adapter | Speaks | Targets | Structured output | Prompt caching | Batch |
 | --- | --- | --- | --- | --- | --- |
-| `anthropic` | Anthropic Messages API (official SDK) | Anthropic API (NAS); Claude on Bedrock via the SDK's Bedrock client; any gateway exposing the Messages API | yes | yes | yes on the Anthropic API; Bedrock batch to be checked |
-| `openai_compatible` | OpenAI Chat Completions | a LiteLLM gateway; vLLM or similar serving internal models | when the backend supports JSON-schema output | backend-dependent, assume no | no |
+| `anthropic` | Anthropic Messages API (official SDK) | NAS: Anthropic API. Institutional: the site LiteLLM gateway (D32); Claude on Bedrock | yes | yes on the API; to verify through the gateway (L4) | yes on the API; to verify through the gateway |
+| `openai_compatible` | OpenAI Chat Completions and Embeddings | the gateway's OpenAI-format models (GPT, embeddings); vLLM or similar serving open models on the HPC | when the backend supports JSON-schema output | backend-dependent; assume no | no |
 | `fake` | recorded responses | tests and CI | yes | — | yes |
 
-**Example configuration (institutional site):**
+**Example configuration, institutional site.** The real URL and model IDs live in the site profile:
 
 ```yaml
 llm:
   adapters:
-    gateway: {type: openai_compatible, base_url: https://litellm.example.org/v1, api_key_env: LITELLM_KEY}
-    internal: {type: openai_compatible, base_url: https://models.example.org/v1}
+    gateway: {type: anthropic, base_url: https://litellm.example.org, api_key_env: LITELLM_KEY}
+    gateway_openai: {type: openai_compatible, base_url: https://litellm.example.org/v1, api_key_env: LITELLM_KEY}
   roles:
-    judge:      {adapter: gateway, model: claude-haiku}
-    router:     {adapter: gateway, model: claude-haiku}
-    summarizer: {adapter: gateway, model: claude-sonnet}
-    ocr:        {adapter: internal, model: <vlm-name>}
+    judge:      {adapter: gateway, model: <claude-haiku id>}
+    router:     {adapter: gateway, model: <claude-haiku id>}
+    labeler:    {adapter: gateway, model: <claude-sonnet id>}
+    summarizer: {adapter: gateway, model: <claude-sonnet id>}
 ```
 
-On the NAS the same roles point at one `anthropic` adapter with an API key. Model names above are placeholders for whatever the gateway exposes.
+On the NAS, the same roles point at one `anthropic` adapter with an Anthropic API key.
 
-### Call log, provenance and limits
+### Contract C5 · Decision port
 
-Every LLM call is recorded, and anything an LLM writes into Grimoire's data points back to the call that produced it.
+A decision model is a small trained classifier, ranker or scorer. It returns a label from a fixed set, plus a calibrated confidence, at a fraction of an LLM call's cost. It is not conversational: there are no prompts or messages.
 
-- **`llm_calls` table:** call ID, task + version, prompt hash, adapter, model ID, usage, estimated cost, latency, outcome, timestamp. The full prompt and response are kept when the output is persisted (a map summary, a dedup decision), and for a configurable retention period otherwise.
-- **Provenance:** a persisted LLM output links through `derivations` (R2) to its source chunks and its `llm_call_id`, so a summary can be traced to both its evidence and the model that wrote it.
-- **Budgets:** per-role token budgets per day; when a budget runs out, `curated` search falls back to `filtered` with a flag, and batch tasks pause rather than fail.
-- **Retries and timeouts:** backoff on `429` and `5xx`, at most 3 attempts, a timeout per role; the `request_id` makes retries safe.
-- **Caching:** prompt caching on the `anthropic` adapter for long shared prefixes (task instructions, region context); an optional response cache keyed by prompt hash for deterministic tasks such as dedup judging.
-- **Batch:** map summaries and other bulk tasks use `submit_batch` when available, at roughly half the per-token price on the Anthropic API.
+```python
+result = decide.run("region_membership", RegionInput(paper=p, region=r))
+# -> DecisionResult(label="member", confidence=0.93, model="regmem@rev", call_id=...)
+
+class DecisionPort(Protocol):
+    def decide(self, req: DecisionRequest) -> DecisionResponse: ...
+    def decide_many(self, reqs: list[DecisionRequest]) -> list[DecisionResponse]: ...
+```
+
+| Object | Fields |
+| --- | --- |
+| Decision task | `name`, `version`, input schema, label set, `model_id`, confidence band `[low, high]`, escalation task (a C3 task, or `drop`), eval set path |
+| `DecisionResponse` | `label`, `confidence`, `scores` (per label), `model_id`, `latency_ms` |
+
+**The escalation rule:**
+- **Above `high`:** the label is used.
+- **Below `low`:** the candidate is dropped, or gets the negative label.
+- **In between:** the case goes to the escalation task through C3. The LLM's answer is logged as a labelled example for retraining.
+
+Dedup's tiered matcher already works this way. It auto-decides outside its 0.90–0.97 band and sends only that band to `dedup_judge`.
+
+**Serving.** The `grimoire-decide` image is an HTTP service in the compose stack, CPU only, with one generic classifier backbone and a small head per task. Models are trained on the HPC as R4 jobs, from logged LLM decisions plus hand labels.
+
+| Decision task | Used in | Replaces |
+| --- | --- | --- |
+| `region_membership` | cartography: is this paper in this region? | an LLM read per paper |
+| `edge_keep` | cartography: is this citation or similarity edge topical? | keeping every edge |
+| `entity_mention` | is this dictionary hit really that entity? | `entity_disambiguate` for most cases |
+| `section_type` | chunking: methods, results, … | heading heuristics |
+| `passage_relevance` | `curated`: pre-filter before the LLM judge | an LLM read per passage |
+
+### Call logs, provenance and limits
+
+- **Logs:**
+  - **`llm_calls`:** call ID, task + version, prompt hash, adapter, model ID, usage, estimated cost, latency, outcome, timestamp. The full prompt and response are kept when the output is persisted (a map summary, a dedup decision, a training label); otherwise for a configurable retention period.
+  - **`decision_calls`:** the same shape. Sampled when nothing is persisted; always kept when a decision lands in `derivations`.
+- **Provenance:** a persisted model output links through `derivations` to its source chunks and its call ID.
+- **Budgets:** per-role token budgets per day. When a budget runs out, `curated` falls back to `filtered` with a flag, and batch tasks pause rather than fail.
+- **Retries and timeouts:** backoff on `429` and `5xx`, at most 3 attempts, and a timeout per role.
+- **Caching:** prompt caching on the `anthropic` adapter for long shared prefixes. That matters most for E3's per-chunk context, where the whole paper is the shared prefix. An optional response cache, keyed by prompt hash, covers deterministic tasks.
+- **Batch:** bulk tasks use `submit_batch` when available.
 
 ### Task catalogue
 
-Each task ships with a versioned prompt, a schema and an eval set; a prompt change that lowers the eval score does not merge.
+Each task ships with a versioned prompt or model, a schema and an eval set. A change that lowers the eval score does not merge.
 
-| Task | Used by | Output | Eval set | Exists in v1 |
-| --- | --- | --- | --- | --- |
-| `dedup_judge` | R2 dedup (ambiguous band 0.90–0.97) | same work? + reason | the 100-pair dedup oracle | yes, `dedup_llm.py` |
-| `metadata_fallback` | R2 identification when Crossref, arXiv and Open Library fail | CSL-JSON fields | Phase 1 metadata oracle misses | yes, `resolve/llm_fallback.py` |
-| `query_plan` | `curated` search | rewritten query, sub-queries, extracted filters | retrieval eval set | no |
-| `relevance_judge` | `curated` search | keep / drop + score per passage | retrieval eval set with graded labels | no |
-| `passage_trim` | `curated` search | sentence spans to keep | hand-labelled sample | no |
-| `region_summary` | cartography | summary + key papers + entities | reader panel, 30 regions | no |
-| `entity_disambiguate` | entity extraction | entity ID or none | hand-labelled mentions | no |
-| `page_ocr` | R2 extraction, if a VLM is chosen | Markdown + LaTeX per page | old-page set | no |
+| Task | Port | Used by | Output | Eval set | Exists in v1 |
+| --- | --- | --- | --- | --- | --- |
+| `dedup_judge` | C3 | R2 dedup (band 0.90–0.97) | same work? + reason | the 100-pair dedup oracle | yes, `dedup_llm.py` |
+| `metadata_fallback` | C3 | identification when Crossref, arXiv and Open Library fail | CSL-JSON fields | Phase 1 metadata oracle misses | yes, `resolve/llm_fallback.py` |
+| `chunk_context` | C3 | E3 contextual prefixes | 50–100 tokens of context per chunk | E0 retrieval delta | no |
+| `relevance_label` | C3 | E0, E2, E5 training and eval labels | 0–3 grade per (query, passage) | ~100 hand-checked judgments | no |
+| `query_gen` | C3 | E0, E5 synthetic questions | questions per passage | round-trip filter + review | no |
+| `query_plan` | C3 | `curated` | rewritten query, sub-queries, extracted filters | E0 | no |
+| `relevance_judge` | C3 | `curated` | keep / drop + score per passage | E0 graded labels | no |
+| `passage_trim` | C3 | `curated` | sentence spans to keep | hand-labelled sample | no |
+| `region_summary` | C3 | cartography | summary + key papers + entities | reader panel, 30 regions | no |
+| `entity_disambiguate` | C3 | escalation from `entity_mention` | entity ID or none | hand-labelled mentions | no |
+| `page_ocr` | C3 | extraction, if a VLM is chosen | Markdown + LaTeX per page | old-page set | no |
+| `region_membership`, `edge_keep`, `entity_mention`, `section_type`, `passage_relevance` | C5 | see the C5 table | label + confidence | per task, from logged escalations | no |
 
 ### Milestones and gates
 
-- [ ] **L1 · Port:** task and port interfaces, `fake` adapter, `llm_calls` log; contract frozen as draft so R2 can code against it.
-- [ ] **L2 · Anthropic adapter:** direct API on the NAS; structured output and caching verified.
-- [ ] **L3 · Existing tasks moved:** `dedup_judge` and `metadata_fallback` run through the port; dedup oracle unchanged (P/R ≥ 0.95).
-- [ ] **L4 · Gateway adapter:** `openai_compatible` against a LiteLLM gateway; the same task evals pass on both adapters.
-- [ ] **L5 · Query tasks:** `query_plan`, `relevance_judge`, `passage_trim` with evals; unblocks R2's S6.
-- [ ] **L6 · Batch:** `submit_batch` on the Anthropic adapter; `region_summary` at scale for R2's S7.
+- [ ] **L1 · LLM port** `human`: task and port interfaces, `fake` adapter, `llm_calls` log; contract frozen as a draft.
+- [ ] **L2 · Anthropic adapter** `auto`: NAS direct; structured output and prompt caching verified.
+- [ ] **L3 · Existing tasks moved** `auto`: `dedup_judge` and `metadata_fallback` run through the port; dedup oracle unchanged (P/R ≥ 0.95). Needs S1.
+- [ ] **L4 · Gateway** `site`:
+  - `anthropic` adapter through the site gateway, with caching and batch probed.
+  - `openai_compatible` adapter for the gateway's OpenAI-format endpoints.
+  - The same task evals pass on both adapters.
+- [ ] **L5 · Query and label tasks** `auto`: `query_plan`, `relevance_judge`, `passage_trim`, `relevance_label`, `query_gen`, `chunk_context` with evals. Unblocks S6, E0 and E3.
+- [ ] **L6 · Batch** `auto`: `submit_batch` on the `anthropic` adapter; `region_summary` at scale for S7.
+- [ ] **K1 · Decision port** `human`: interfaces, escalation rule, a `fake` adapter, `decision_calls` log; contract frozen as a draft.
+- [ ] **K2 · First decision models** `auto`: `section_type` and `passage_relevance` trained on the HPC; each beats its heuristic or LLM baseline on its eval at a stated cost per thousand calls. Unblocks S6 and S7.
 
 ### Open questions
 
-The gateway questions are answered by probing the gateway from inside the deploying site while building L4 (D27).
+These are answered by probing the gateway at the site while building L4 (D27):
 
-- [ ] Which models, rate limits and cost accounting does the site's gateway expose?
-- [ ] Does the gateway also expose the Anthropic Messages format (keeps prompt caching and batch), or only OpenAI format?
-- [ ] Is batch inference available through the gateway or Bedrock for bulk map summaries?
-- [ ] Which internal models are available, and is any of them a vision model usable for OCR?
+- [ ] Do prompt caching and the batch API work through the gateway's Anthropic endpoint?
+- [ ] What rate limits and cost accounting does the gateway expose per key?
+- [ ] Does the gateway serve any open models usable on the HPC side, or for vision OCR?
 
 ## R4 · Runners
 
-R4 moves heavy work off the Grimoire server: Grimoire queues tasks, batches them, and pushes each batch to a configured runner, which starts a container that knows nothing about Grimoire beyond contract C4.
+R4 moves heavy work off the Grimoire server. Grimoire queues tasks, batches them and pushes each batch to a configured runner. The runner starts a container that knows nothing about Grimoire beyond contract C4.
 
 ### Boundary
 
 | Role | Owns | Knows about |
 | --- | --- | --- |
-| Task author (R2, e.g. the GROBID or embedding step) | a job image and its task definition | C4 only |
-| Dispatcher (Grimoire) | queue, batching, choosing a runner, tracking status | tasks, runner adapters |
-| Runner adapter | submitting, polling, cancelling on one platform | C4 + its platform (Docker, Slurm, AWS Batch) |
+| Task author (R2 or R3, e.g. the GROBID, embedding or training step) | a job image and its task definition | C4 only |
+| Dispatcher (Grimoire) | queue, batching, choosing a runner and target, tracking status | tasks, runner adapters |
+| Runner adapter | submitting, polling and cancelling on one platform | C4 + its platform (Docker, Slurm, AWS Batch) |
 | Job container | doing the work, writing outputs and a result file | C4 only; no database, no Grimoire code required |
 | Collector (Grimoire) | validating results and loading them into Postgres | C4 + R2's data model |
 
@@ -716,7 +1179,7 @@ Nothing has to stay online between jobs: runners are asked to start work, and th
 
 ### Contract C4 · Job contract
 
-A job is one container run over one batch: it reads a JobSpec, processes each task in it, writes outputs to the given location, and ends with a result file listing what happened to every task.
+A job is one container run over one batch. It reads a JobSpec, processes each task in it, writes outputs to the given location, and ends with a result file listing what happened to every task.
 
 **JobSpec v1** (passed as `/job/spec.json`, or by URI in `GRIMOIRE_JOB_SPEC`):
 
@@ -727,13 +1190,16 @@ A job is one container run over one batch: it reads a JobSpec, processes each ta
   "task": {"name": "grobid-fulltext", "version": "0.8.1-1"},
   "image": "registry.example.org/grimoire/grobid-fulltext@sha256:…",
   "params": {"consolidate_header": false},
+  "models": [{"id": "…", "revision": "…", "uri": "…"}],
   "tasks": [
     {"task_id": "0192f5…a", "input_hash": "…", "inputs": [{"name": "pdf", "uri": "https://grimoire.example.org/api/jobs/v1/blobs/…?sig=…", "sha256": "…"}]}
   ],
   "output": {"uri_prefix": "https://grimoire.example.org/api/jobs/v1/outputs/0192f5…/", "mode": "signed_put"},
-  "resources": {"cpus": 8, "mem_gb": 16, "gpus": 0, "walltime_min": 120}
+  "resources": {"cpus": 8, "mem_gb": 16, "gpus": 0, "gpu_type": null, "walltime_min": 120}
 }
 ```
+
+`models` lists the model weights a job needs (embedders, rerankers, students being trained), pinned by revision. The runner stages them like any other input.
 
 **Result manifest** (written last, at `<uri_prefix>/result.json`):
 
@@ -751,80 +1217,120 @@ A job is one container run over one batch: it reads a JobSpec, processes each ta
 **Container rules:**
 
 - One OCI image per task family, runnable unchanged by Docker and Apptainer; no root, no writes outside `/tmp` and `/job`.
-- Per-task failures go in the result file; the process exits `0`. A non-zero exit means the whole job failed and may be retried.
-- Outputs are keyed by `task_id`, so re-running a job overwrites the same objects; `result.json` is written last and marks completion.
+- Per-task failures go in the result file, and the process exits `0`. A non-zero exit means the whole job failed and may be retried.
+- Outputs are keyed by `task_id`, so re-running a job overwrites the same objects. `result.json` is written last and marks completion.
 - Network access only to the input and output URIs, and to a declared service such as a GROBID sidecar inside the job.
 - The image declares its task name, version and default resources in labels, so the dispatcher needs no separate registry.
+- An image declares which model origins it contains, so the dispatcher can refuse a target whose site profile forbids them (D39).
 
 ### Runner interface and task lifecycle
 
-A runner adapter is three calls plus a log fetch; everything platform-specific lives behind them.
+A runner adapter is three calls plus a log fetch:
 
 ```python
 class Runner(Protocol):
     name: str                                   # "local", "slurm", "aws-batch"
-    capabilities: RunnerCapabilities            # gpus, max_walltime, image_format, staging_modes
-    def submit(self, spec: JobSpec) -> RunHandle: ...
+    targets: list[RunnerTarget]                 # e.g. a CPU cluster and a GPU cluster (D44)
+    capabilities: RunnerCapabilities            # gpus, gpu_types, max_walltime, image_format, staging_modes
+    def submit(self, spec: JobSpec, target: str) -> RunHandle: ...
     def status(self, handle: RunHandle) -> RunStatus: ...   # pending | running | exited(code) | lost
     def cancel(self, handle: RunHandle) -> None: ...
     def logs(self, handle: RunHandle, tail: int = 200) -> str: ...
 ```
 
-The dispatcher picks a runner by deployment config and task needs (GPU, walltime), forms batches of 500–5,000 tasks, submits, and polls `status`. The collector then reads `result.json`.
+The dispatcher:
+1. Picks a runner and target by deployment config, the task's needs (GPU, GPU type, walltime) and the model-origin rules.
+2. Forms batches of 500–5,000 tasks.
+3. Submits each batch and polls `status`.
 
-*Diagram: task lifecycle · 7 states, retry loop (see the living doc).*
+The collector then reads `result.json`.
 
-A batch whose job exits non-zero or is `lost` sends all its unfinished tasks to `failed`; a task marked `failed` in `result.json` goes there alone. Tasks are re-batched on retry, so one bad input cannot hold back the others.
+**Task states:**
+
+| State | Meaning |
+| --- | --- |
+| `queued` | waiting for a batch |
+| `batched` | in a batch not yet submitted |
+| `submitted` | runner accepted the job |
+| `running` | runner reports it running |
+| `collected` | its `result.json` entry was `ok` and loaded |
+| `failed` | its entry was `failed`, or the job exited non-zero or was `lost`; retried in a new batch |
+| `dead_letter` | failed three times; listed in an operator report |
+
+A batch whose job exits non-zero, or is `lost`, sends all its unfinished tasks to `failed`. A task marked `failed` in `result.json` goes there alone. Tasks are re-batched on retry, so one bad input cannot hold back the others.
 
 ### Data staging and failure handling
 
-Jobs reach their data through URIs, so no runner needs shared storage with Grimoire; the staging mode is chosen per runner.
+Jobs reach their data through URIs, so no runner needs shared storage with Grimoire. The staging mode is chosen per target.
 
 | Staging mode | How inputs and outputs move | Good for |
 | --- | --- | --- |
-| `signed_get` / `signed_put` (default) | short-lived signed HTTPS URLs to Grimoire's job blob endpoints; the job needs no credentials | NAS, an HPC whose compute nodes can reach the server, AWS |
-| `s3` | an S3-compatible bucket both sides can reach; Grimoire uploads inputs before submitting | AWS Batch; an HPC site with a shared object store |
-| `posix` | a staging directory copied in and out by a transfer step (rsync or Globus) | an HPC whose compute nodes cannot reach the server |
+| `signed_get` / `signed_put` (default) | short-lived signed HTTPS URLs to Grimoire's job blob endpoints; the job needs no credentials | NAS; an HPC whose compute nodes can reach the server; AWS |
+| `s3` | an S3-compatible bucket both sides can reach | AWS Batch; an HPC site with a shared object store |
+| `posix` | a staging directory on the cluster's shared filesystem, filled and emptied through the login node (rsync over SSH) | an HPC whose compute nodes cannot reach the server; also the natural fit when CPU and GPU clusters share one filesystem. **The pilot site's mode (D47)** |
 
-- **Idempotency:** a task is unique on (task name, version, input hash); a completed one is never queued again. Outputs are keyed by `task_id`, so a re-run overwrites in place.
-- **Partial results:** the collector loads every `ok` task from a `result.json` even if others failed.
-- **Lost jobs:** a job not seen in `status` for longer than its walltime plus a grace period is marked `lost`; its tasks go to `failed`.
-- **Poison inputs:** a task that fails three times goes to `dead_letter` and is listed in an operator report; it never blocks its batch again.
+**`posix` staging in detail:**
+1. **Stage in.** The dispatcher rsyncs each batch's inputs into `<staging>/<job_id>/in/`, through a login node. Model weights and `.sif` images go into content-addressed caches, `<staging>/models/` and `<staging>/images/`, and are copied once rather than per job.
+2. **Spec.** The JobSpec's input, model and output URIs are `file://` paths under that root.
+3. **Run.** The job reads and writes only there.
+4. **Collect.** The collector polls for `result.json` through the login node, rsyncs the outputs back, then deletes the job directory.
+
+One staging root on the shared filesystem serves both the CPU and GPU clusters.
+
+- **Idempotency.** A task is unique on (task name, version, input hash, model revisions), so a completed one is never queued again.
+- **Partial results.** The collector loads every `ok` task from a `result.json`, even if others failed.
+- **Lost jobs.** A job not seen in `status` for longer than its walltime plus a grace period is marked `lost`.
+- **Poison inputs.** A task that fails three times goes to `dead_letter`, and never blocks its batch again.
 
 ### Adapters
 
 | Adapter | Submits with | Status from | Image format | Scales to zero | Where |
 | --- | --- | --- | --- | --- | --- |
 | `local` | `docker run` (or Podman), bounded concurrency | container exit code | OCI | yes | NAS, laptop, institutional server |
-| `slurm` | `sbatch` job array via slurmrestd, or SSH to a login node | `sacct` / slurmrestd | Apptainer `.sif` built from the OCI image | yes | institutional HPC |
+| `slurm` | `sbatch` job arrays over SSH to a login node (D44, D47); pluggable backend for slurmrestd or a site REST API later | `sacct` | Apptainer `.sif` built from the OCI image, pre-staged on the shared filesystem | yes | institutional HPC, CPU and GPU targets |
 | `aws-batch` | `SubmitJob` on a spot compute environment | `DescribeJobs` | OCI in ECR | yes | AWS, for one-off backfills or overflow |
 
-GPU tasks (chunk embedding, VLM OCR) declare `gpus` in resources; adapters map it to `--gpus`, Slurm `--gres` or a GPU compute environment.
+GPU tasks (embedding, training, reranking at scale, VLM OCR) declare `gpus` and optionally `gpu_type`. Adapters map these to `--gpus`, Slurm `--gres`, or a GPU compute environment.
 
-**Sizing:** GROBID full text was estimated at 3–10 s per paper on CPU. That is 12–42 h for the 15k library on the NAS `local` runner, but roughly 35–115 CPU-days for 1M papers, so an institutional backfill needs `slurm` or `aws-batch`.
+**Sizing.** The figures below are estimates to be replaced by measurements in J3 and J4.
+
+| Job | Hardware | Estimate |
+| --- | --- | --- |
+| GROBID full text, 15k library | NAS `local` | 12–42 h (3–10 s per paper on CPU) |
+| GROBID full text, 1.4M papers | CPU cluster | ~35–115 CPU-days; hours of wall time at cluster width |
+| Embed 60M chunks, 0.1–0.3B model | CPU cluster | ~1–2k node-hours, about a day on 100 nodes |
+| Embed 60M chunks, 8B model | GPU cluster | about a day on 16 H200s |
+
+Training jobs (E2, E5, E7, K2) are tens of H200-hours each.
 
 ### Conformance kit
 
 | Piece | Path | Used by |
 | --- | --- | --- |
 | JobSpec and result JSON Schemas | `contracts/jobs/v1/` | task authors, runner authors |
-| `grimoire job validate <image>` | CLI | task authors: runs the image on fixture inputs with the `local` runner and checks `result.json` against the schema, re-run idempotency and the exit-code rule |
-| `grimoire runner check <name>` | CLI | runner authors: submits a no-op image, checks status transitions, cancel and logs |
+| `grimoire job validate <image>` | CLI | task authors: runs the image on fixture inputs with the `local` runner; checks `result.json` against the schema, re-run idempotency and the exit-code rule |
+| `grimoire runner check <name> [--target <t>]` | CLI | runner authors: submits a no-op image; checks status transitions, cancel and logs |
 | Reference image `grimoire/job-echo` | registry | hashes its inputs and writes them back; the smallest valid job |
 
 ### Milestones and gates
 
-- [ ] **J1 · Contract draft:** JobSpec and result schemas, staging modes, reference image; frozen as draft so task authors can start.
-- [ ] **J2 · Local runner:** dispatcher, collector and `local` adapter; `job-echo` passes `job validate`; a killed job retries and ends `collected`.
-- [ ] **J3 · First real images:** GROBID full text and chunk embedding packaged per C4 (task code from R2); unblocks R2's S3.
-- [ ] **J4 · Slurm runner:** on an institutional HPC; the same batch gives byte-identical outputs on `local` and `slurm`.
-- [ ] **J5 · AWS Batch runner:** a backfill batch on spot instances; the compute environment is back at zero afterwards.
+- [ ] **J1 · Contract draft** `human`: JobSpec and result schemas (with `models` and `gpu_type`), staging modes, reference image; frozen as a draft.
+- [ ] **J2 · Local runner** `auto`: dispatcher, collector and `local` adapter. `job-echo` passes `job validate`; a killed job retries and ends `collected`.
+- [ ] **J3 · First real images** `auto`: GROBID full text, chunk embedding and the E0 eval harness packaged per C4. Unblocks S3 and E1.
+- [ ] **J4 · Slurm runner** `site`:
+  - SSH submission to a CPU target and a GPU target.
+  - `posix` staging through the login node, with content-addressed model and image caches (D47).
+  - `runner check` passes on both targets.
+  - The same batch gives byte-identical outputs on `local` and `slurm` (CPU tasks).
+- [ ] **J5 · AWS Batch runner** `site`: a backfill batch on spot instances; the compute environment is back at zero afterwards.
 
 ### Open questions
 
-These are answered by probes at the deploying site; the Slurm adapter is built there, and must pass the same runner conformance check as the local adapter (D27).
+These are answered by probes at the deploying site (D27):
 
-- [ ] Can the HPC's compute nodes reach the server, or only login / data-transfer nodes? This picks the staging mode.
-- [ ] Is slurmrestd available, or must the adapter submit over SSH with a service account?
-- [ ] Is there an S3-compatible object store or Globus endpoint reachable from both the VM and the HPC?
-- [ ] Where do job images live at the site (an internal registry), and can the HPC pull from it?
+- [x] Can the clusters' compute nodes reach the institutional server? No, only the login nodes reach the network, so the site uses `posix` (D47).
+- [x] Where do job images live? As `.sif` files in the shared staging cache, which both clusters read (D47).
+- [ ] Is an S3-compatible object store reachable from both the server and the HPC? IT is checking. If yes, `s3` becomes an option alongside `posix`.
+- [ ] Can submission move off SSH? This depends on a longer-lived token for the DOE HPC REST API, now under discussion with HPC and cybersecurity.
+- [ ] What account or service identity should the runner submit under? Rodrigo's account for now; a service account is part of the same discussion.
+

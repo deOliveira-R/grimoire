@@ -1,6 +1,6 @@
 # Grimoire — working notes for Claude Code
 
-Self-hosted literature server. v2 work follows [`.claude/plans/v2-living-plan.md`](.claude/plans/v2-living-plan.md), a snapshot of the living plan doc; the v1 plan (Phases 0–7 below) is the shipped baseline.
+Self-hosted literature server. v2 work follows [`.claude/plans/v2-living-plan.md`](.claude/plans/v2-living-plan.md), the single v2 plan (edit it there; the external living doc is retired, D28). The v1 plan (Phases 0–7 below) is the shipped baseline. The repo is public: site-specific hostnames, endpoints and policies go in each site's private profile, never in tracked files.
 
 ## Rules of engagement
 
