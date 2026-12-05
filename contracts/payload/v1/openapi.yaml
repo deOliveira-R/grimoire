@@ -12,11 +12,20 @@ info:
     Rules both sides follow:
     - Idempotency: `payload_id` is the key. Re-sending an identical manifest returns the
       original result (`200`); a different manifest under the same ID returns `409`.
+      Two manifests are identical when they are equal as JSON values: key order and
+      whitespace don't matter, every value does (including `created_at`). Harvester stores
+      the exact manifest it sent and re-sends that one, never a regenerated one.
+    - The manifest is immutable. A record that needs different files (a corrected hash or
+      size) goes in a new payload with a new `payload_id`.
     - Integrity: Grimoire trusts nothing it hasn't hashed itself.
     - Atomicity per record: a record is stored completely or not at all.
     - Versioning: the path carries the major version. Within v1 changes are additive.
       Harvester ignores unknown response fields. Grimoire rejects unknown request fields
       with `422` (the manifest schema is closed).
+    - Pool refs (D52): for a `pool://` file, Grimoire holds its own `pool.refs` row for the
+      sha256 before it reports any non-`rejected` outcome for that record (`duplicate`
+      included, where it already held one). Harvester drops its own ref only after seeing
+      the outcome, so a file is never left with zero refs.
     - Polling is authoritative. The optional callback is a hint and may be lost.
   license:
     name: MIT
@@ -137,6 +146,11 @@ paths:
       description: |
         Moves a `partially_stored` or `rejected` payload back to `fetching`, for the
         `rejected` records only. Records that already have an outcome keep it.
+
+        Retry fetches the **same** declared files again. It helps with transient failures
+        (`fetch_failed`: a timeout, or a pool file not yet written). It cannot fix
+        `hash_mismatch` or `size_mismatch`, since the manifest is immutable: send the
+        corrected record in a new payload.
       responses:
         "202":
           description: Retry accepted.
@@ -179,7 +193,8 @@ components:
       name: payload_id
       in: path
       required: true
-      schema: { type: string, minLength: 1, maxLength: 200 }
+      description: Same rule as the manifest's `payload_id`.
+      schema: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }
   responses:
     MalformedJson:
       description: The body isn't valid JSON (`manifest_invalid`).
@@ -213,6 +228,8 @@ components:
         - `duplicate`: identical files already stored; nothing changed.
         - `attached`: a notice (correction, retraction, withdrawal) applied to its target.
         - `rejected`: with an error code.
+        Any outcome other than `rejected` is reported only after Grimoire holds its pool
+        ref for every `pool://` file of the record (D52).
       type: string
       enum: [created, merged, new_version, duplicate, attached, rejected]
     ErrorCode:
