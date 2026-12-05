@@ -597,7 +597,8 @@ The two prototype articles are the first real fixtures:
 
 ### Milestones and gates
 
-- [ ] **H0 · Port the prototype** `human`: Harvester repo created; `elsevier_access` moved into the layout above with no new features. `harvester inventory` runs for the three target journals (D45) and reproduces the prototype's counts for them. A Harvester test forbids importing Grimoire code. Secrets come only from config.
+- [x] **H0 · Port the prototype** `human`, **closed 2026-12-04**: Harvester repo created; `elsevier_access` moved into the layout above with no new features. `harvester inventory` runs for the three target journals (D45) and reproduces the prototype's counts for them. A Harvester test forbids importing Grimoire code. Secrets come only from config.
+  - Done as specified, then extended with Rodrigo's approval: plain `requests` (D48), ScienceDirect inventory (D49), PDF plus any XML (D50), Postgres and the shared pool (D51, D52). The SQLite inventory is retired.
 - [ ] **H1 · Contract draft** `human`: OpenAPI, JSON Schema and fixtures reviewed by Rodrigo; frozen as `v1.0-draft`.
 - [ ] **H2 · Kit** `auto`: mock Grimoire, mock file server and conformance suite pass against each other in CI; `grimoire-contracts` published.
 - [ ] **H3 · Grimoire implementation** `auto`: `/api/ingest/v1` on Postgres (needs S1). Every fixture gives its expected outcome; re-sending every fixture changes nothing; the D30 ledger reconciles.
