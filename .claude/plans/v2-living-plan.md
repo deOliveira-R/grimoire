@@ -151,12 +151,13 @@ Each contract is a versioned spec with fixtures, a mock of the other side and a 
 
 New rows go on top. A decision changes only by a new row that supersedes it.
 
-- D1–D20 date from 2026-10-14, D21–D27 from 2026-10-20, and D28–D55 from 2026-11-17 to 2026-12-05.
+- D1–D20 date from 2026-10-14, D21–D27 from 2026-10-20, and D28–D56 from 2026-11-17 to 2026-12-05.
 - **Settled** means Rodrigo has agreed. **Proposed** means the plan argues for it and it awaits his explicit yes.
 
 | # | Decision | Why | Status |
 | --- | --- | --- | --- |
-| D55 | **C1 v1 additions agreed in the H1 draft.** (a) A new record outcome, `attached`: a correction, retraction or withdrawal notice applied to its target (not `merged`, which is a duplicate work joining an item); D30's ledger gains it. (b) `xml_kind` gains `none`: fetched, and the publisher had no XML (D50). (c) `source.license_id` is required for channels `tdm-api` and `sftp`, optional for `manual` and `local`. (d) A too-large payload is `413 payload_too_large`, checked before the schema. (e) Error code `not_found` for `404`. (f) The manifest schema is closed: unknown fields give `422`; additions come as a manifest minor version | found while drafting the schema, fixtures and OpenAPI; each is tested by a fixture or the conformance suite | Proposed (H1 review) |
+| D56 | **Licences are metadata, never a gate.** TDM terms are agreed with the publishers by the site's research library. Grimoire records each file's `license_id` and shows it, but never uses it to decide what a user may see, download or use, and gives no legal advice; users are bound by the research library's terms and take questions there. Missing or incomplete metadata, the licence included, never blocks ingest or display: the content is stored and the gap flagged in a report. D37 (internal use only) and D39 (model origins) stay: they are institutional policy, not licence mediation. Narrows D14 | the library owns the terms; gating duplicates its role and gets in users' way | Settled |
+| D55 | **C1 v1 additions agreed in the H1 draft.** (a) A new record outcome, `attached`: a correction, retraction or withdrawal notice applied to its target (not `merged`, which is a duplicate work joining an item); D30's ledger gains it. (b) `xml_kind` gains `none`: fetched, and the publisher had no XML (D50). (c) `source.license_id` is optional on every channel; a publisher record without one is stored and flagged metadata-incomplete, never rejected (D56). (d) A too-large payload is `413 payload_too_large`, checked before the schema. (e) Error code `not_found` for `404`. (f) The manifest schema is closed: unknown fields give `422`; additions come as a manifest minor version | found while drafting the schema, fixtures and OpenAPI; each is tested by a fixture or the conformance suite | Proposed (H1 review) |
 | D54 | **Supersedes D23's role and handoff wording.** Roles: `harvester-grimoire` runs inside the enclave beside Grimoire and is the only role with pool and Postgres access; `harvester-dmz` is optional and runs outside, for parties who push to us. harvester-grimoire always pulls from the DMZ (rsync or SFTP over SSH). DMZ back end is one of: (i) harvester-dmz with notify; (ii) harvester-dmz, poll only; (iii) a bare SFTP drop, poll only, with completeness from a done-marker agreed with the sender ("unchanged for N minutes" is a logged fallback); harvester-grimoire needs write access on the drop to remove verified packages. The DMZ never sees the pool and holds publisher content only until harvester-grimoire has verified and fetched it (invariant 14, D37). Publishers we can pull from directly need no DMZ. NAS: no Harvester | a DMZ is needed only when someone pushes to us; a bare SFTP server is often what a site can offer | Settled |
 | D53 | **C1 addition.** File URIs carry a scheme: `pool://<sha256>` inside an enclave, `https://` where storage isn't shared; Grimoire verifies sha256 either way. Re-delivering a `pool://` file whose sha256 Grimoire already references gives `duplicate`, adds no second ref and changes nothing else (invariant 5). Outcomes and the D30 ledger are otherwise unchanged. H2's fixtures cover both schemes; the mock side gets a temporary pool | same enclave means no copy; HTTPS stays for split deployments; answers R1's "HTTPS or shared directory?" | Settled |
 | D52 | **Supersedes D34's staging layout; refines D4.** One content-addressed pool per enclave, layout `{root}/{ab}/{cd}/{sha256}` (v1's CAS layout). The path function and write rule (`{root}/tmp/<uuid>` → fsync → hash → rename; an existing target means identical bytes) live in `grimoire-contracts`. Harvester writes fetched files into the pool and records its ref; delivery moves no bytes, Grimoire verifies in place and adds its own ref. D4 becomes: Harvester drops its ref once every delivery referencing the file is terminal. A GC worker is the only deleter: a file goes only when its sha256 has zero refs, no non-terminal delivery references it, and it has been unreferenced ≥ 24 h. Invariant 2 applies within each schema; across schemas the pool deduplicates by construction. Service users share a group; directories setgid 2775 | Harvester and Grimoire share one enclave and one volume; copying ~136 GB between two stores buys nothing; two levels keep ~4M objects at ~60 per directory | Settled |
@@ -197,7 +198,7 @@ New rows go on top. A decision changes only by a new row that supersedes it.
 | D17 | The Retrieval API is HTTP + JSON; MCP is a thin adapter over it | one contract for Claude Code, chatbots and any UI | Proposed |
 | D16 | LLM access goes through Grimoire's own port with two adapters (Anthropic Messages, OpenAI-compatible); no LiteLLM library dependency. Supersedes D10 | works directly or through any gateway, including LiteLLM | Settled (confirmed by D32) |
 | D15 | Start with a small VM; scale up as utility is proven | cost follows proven use | Settled |
-| D14 | The server stores the PDFs; serving PDFs, excerpts and links follows each source's TDM terms | negotiated with publishers | Settled |
+| D14 | The server stores the PDFs; ~~serving PDFs, excerpts and links follows each source's TDM terms~~ | negotiated with publishers | Settled; narrowed by D56: terms are the research library's, Grimoire doesn't gate on them |
 | D13 | Two-stage retrieval: papers first, then chunks within candidate papers | avoids one ANN index over ~60M chunks; supported by LitSearch (full text hurts dense paper retrieval) | Proposed |
 | D12 | Prefer publisher XML (MathML) over PDF parsing; keep GROBID for metadata and references; add a body extractor for equations | exact equations where XML exists | Proposed |
 | D11 | Retrieval modes raw / filtered / curated; curated returns evidence, not answers | avoids paying for two LLM passes; curated matches PaperQA2's best-evidenced step | Proposed |
@@ -356,7 +357,7 @@ Harvester acquires literature from publishers and hands it to Grimoire through c
 | Temporary storage until acknowledged | owns | — |
 | Permanent storage, dedup, identification, parsing, OCR, embedding | — | owns |
 | Deciding whether a record is new, a duplicate or a new version | — | owns, and reports back |
-| Licence terms per source | records `license_id` | stores it with every file |
+| Licence of each file (metadata, D56) | records `license_id` | stores and shows it; never gates on it |
 
 Harvester never writes to Grimoire's database or file store, and Grimoire never calls publishers. On the NAS there is no Harvester. The local ingest paths (`grimoire ingest`, Zotero import, a future upload form) build the same manifest internally and go through the same code.
 
@@ -541,7 +542,7 @@ A manifest is one payload: a source, and up to 1,000 records. Each record has id
 | --- | --- |
 | `payload_id` | unique per Harvester, stable across retries; the idempotency key |
 | `source.channel` | `tdm-api`, `sftp`, `manual`, `local` (NAS ingest paths) |
-| `source.license_id` | required for `tdm-api` and `sftp`; optional for `manual` and `local` (D55) |
+| `source.license_id` | optional on every channel. Recorded as metadata (D56); a publisher record without one is stored and flagged, not rejected |
 | `record.kind` | `work` (a paper, book, chapter or report), or a notice: `correction`, `retraction` or `withdrawal`, which points at an existing work by identifiers |
 | `identifiers` | at least one of `doi`, `pii`, `publisher_id`, `isbn`, `report_number`; DOI lowercased |
 | `metadata` | CSL-JSON; trusted above GROBID extraction, below manual edits |
@@ -593,7 +594,7 @@ The ~12 fixtures:
 - a duplicate;
 - an oversize payload;
 - an unknown field;
-- a missing licence on a publisher channel (D55).
+- a publisher payload with no licence, which is still stored (D56).
 
 The two prototype articles are the first real fixtures:
 - **Modern:** a 2025 Progress in Nuclear Energy article with structured XML, PDF, figures and a supplement.
