@@ -37,11 +37,9 @@
         "publisher": {"description": "Publisher's display name, e.g. Elsevier.", "type": "string", "minLength": 1},
         "publisher_key": {"description": "Harvester's publisher key, e.g. elsevier.", "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$"},
         "channel": {"enum": ["tdm-api", "sftp", "manual", "local"]},
-        "license_id": {"description": "The licence the content arrives under; Grimoire stores it with every file. Required for publisher deliveries (tdm-api, sftp), optional for manual and local ingest.", "type": "string", "minLength": 1},
+        "license_id": {"description": "The licence the content arrives under, when known; Grimoire stores it with every file. Optional on every channel: a licence is metadata and never gates content (D56). A missing one makes the record metadata-incomplete on Grimoire's side, not rejected.", "type": "string", "minLength": 1},
         "harvester_version": {"type": "string", "minLength": 1}
-      },
-      "if": {"properties": {"channel": {"enum": ["tdm-api", "sftp"]}}},
-      "then": {"required": ["license_id"]}
+      }
     },
     "record": {
       "type": "object",

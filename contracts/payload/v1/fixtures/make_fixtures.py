@@ -328,13 +328,14 @@ def build():
     no_licence["source"] = {k: v for k, v in SOURCE.items() if k != "license_id"}
     out.append(
         (
-            "14-licence-missing",
+            "14-licence-absent",
             no_licence,
             {
-                "http": 422,
-                "error": "manifest_invalid",
-                "schema_valid": False,
-                "note": "Channel tdm-api without source.license_id.",
+                "http": 202,
+                "status": "stored",
+                "records": {"r12": "created"},
+                "note": "Channel tdm-api without source.license_id: stored, and flagged "
+                "metadata-incomplete on Grimoire's side (D56). A licence never gates content.",
             },
         )
     )

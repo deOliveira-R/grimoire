@@ -123,10 +123,13 @@
   "schema_valid": false,
   "note": "Only an ISSN: no identifier of the work."
  },
- "14-licence-missing": {
-  "http": 422,
-  "error": "manifest_invalid",
-  "schema_valid": false,
-  "note": "Channel tdm-api without source.license_id."
+ "14-licence-absent": {
+  "http": 202,
+  "status": "stored",
+  "records": {
+   "r12": "created"
+  },
+  "note": "Channel tdm-api without source.license_id: stored, and flagged metadata-incomplete on Grimoire's side (D56). A licence never gates content.",
+  "schema_valid": true
  }
 }

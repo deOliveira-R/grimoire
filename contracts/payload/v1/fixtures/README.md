@@ -27,7 +27,7 @@ Synthetic payloads for contract C1 (R1). Every file, title, author and identifie
 | 11 unknown field | `422 manifest_invalid` (v1 is closed: `additionalProperties: false`) |
 | 12 too many records | `413 payload_too_large`, 1,001 records (size is checked before the schema) |
 | 13 no work identifier | `422`, only an ISSN |
-| 14 no licence | `422`, channel `tdm-api` without `source.license_id` |
+| 14 licence absent | channel `tdm-api` without `source.license_id`: `created` (flagged metadata-incomplete by Grimoire) |
 
 ## Rules the schema can't express
 
@@ -58,6 +58,7 @@ Grimoire enforces these while fetching, per record:
    applied to its target. `merged` stays "a duplicate work joined an existing item", so the
    D30 ledger counts the two apart. R1's outcome list and D30 gain this value.
 6. **Versions are per role.** A new PDF for an existing item is `new_version`; its XML stays.
-7. **`source.license_id`** is required for `tdm-api` and `sftp`, optional for `manual` and
-   `local` (fixture 14).
+7. **`source.license_id`** is optional on every channel (D56). The site's research library
+   agrees TDM terms; neither Harvester nor Grimoire gates access on a licence. A missing one
+   is incomplete metadata: the record is stored and flagged, never rejected (fixture 14).
 8. **`callback_url`** must be `https://`.
