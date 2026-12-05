@@ -1,0 +1,53 @@
+{
+ "manifest_version": 1,
+ "payload_id": "fixture-07",
+ "created_at": "2026-12-05T12:00:00Z",
+ "source": {
+  "publisher": "Example Publisher",
+  "publisher_key": "example",
+  "channel": "tdm-api",
+  "license_id": "SITE-TDM-EXAMPLE",
+  "harvester_version": "0.1.0"
+ },
+ "records": [
+  {
+   "record_id": "n1",
+   "kind": "correction",
+   "identifiers": {
+    "doi": "10.5555/jsrs.2025.900001",
+    "pii": "S0000001925000001",
+    "issn": "0000-0019"
+   },
+   "target": {
+    "doi": "10.5555/jsrs.2024.000001"
+   },
+   "metadata": {
+    "type": "article-journal",
+    "title": "Corrigendum to \"Synthetic study\"",
+    "issued": {
+     "date-parts": [
+      [
+       2025,
+       1
+      ]
+     ]
+    },
+    "container-title": "Journal of Synthetic Reactor Studies",
+    "ISSN": "0000-0019",
+    "volume": "160",
+    "page": "1",
+    "DOI": "10.5555/jsrs.2025.900001"
+   },
+   "publisher_type": "err",
+   "files": [
+    {
+     "role": "fulltext_pdf",
+     "uri": "pool://fcf6d0840ce27e0d1316a987bedaf8a25b3a92efd3861ec16e299835037c40d1",
+     "sha256": "fcf6d0840ce27e0d1316a987bedaf8a25b3a92efd3861ec16e299835037c40d1",
+     "size_bytes": 331,
+     "media_type": "application/pdf"
+    }
+   ]
+  }
+ ]
+}

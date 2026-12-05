@@ -1,0 +1,53 @@
+{
+ "manifest_version": 1,
+ "payload_id": "fixture-08",
+ "created_at": "2026-12-05T12:00:00Z",
+ "source": {
+  "publisher": "Example Publisher",
+  "publisher_key": "example",
+  "channel": "tdm-api",
+  "license_id": "SITE-TDM-EXAMPLE",
+  "harvester_version": "0.1.0"
+ },
+ "records": [
+  {
+   "record_id": "n2",
+   "kind": "retraction",
+   "identifiers": {
+    "doi": "10.5555/jsrs.2025.900002",
+    "pii": "S0000001925000002",
+    "issn": "0000-0019"
+   },
+   "target": {
+    "doi": "10.5555/jsrs.2024.000002"
+   },
+   "metadata": {
+    "type": "article-journal",
+    "title": "Retraction notice to \"Synthetic study\"",
+    "issued": {
+     "date-parts": [
+      [
+       2025,
+       1
+      ]
+     ]
+    },
+    "container-title": "Journal of Synthetic Reactor Studies",
+    "ISSN": "0000-0019",
+    "volume": "160",
+    "page": "1",
+    "DOI": "10.5555/jsrs.2025.900002"
+   },
+   "publisher_type": "ret",
+   "files": [
+    {
+     "role": "fulltext_pdf",
+     "uri": "pool://7f896f445bb4023399d7086f86d0e303ff3ab711cde845f0758f89c28c72204e",
+     "sha256": "7f896f445bb4023399d7086f86d0e303ff3ab711cde845f0758f89c28c72204e",
+     "size_bytes": 337,
+     "media_type": "application/pdf"
+    }
+   ]
+  }
+ ]
+}
