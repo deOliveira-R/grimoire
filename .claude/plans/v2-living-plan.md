@@ -156,10 +156,10 @@ New rows go on top. A decision changes only by a new row that supersedes it.
 
 | # | Decision | Why | Status |
 | --- | --- | --- | --- |
-| D54 | **Would replace D23's role and handoff wording.** Roles: `harvester-grimoire` runs inside the enclave beside Grimoire and is the only role with pool and Postgres access; `harvester-dmz` is optional and runs outside, for parties who push to us. harvester-grimoire always pulls from the DMZ (rsync or SFTP over SSH). DMZ back end is one of: (i) harvester-dmz with notify; (ii) harvester-dmz, poll only; (iii) a bare SFTP drop, poll only, with completeness from a done-marker agreed with the sender ("unchanged for N minutes" is a logged fallback); harvester-grimoire needs write access on the drop to remove verified packages. The DMZ never sees the pool and holds publisher content only until harvester-grimoire has verified and fetched it (invariant 14, D37). Publishers we can pull from directly need no DMZ. NAS: no Harvester | a DMZ is needed only when someone pushes to us; a bare SFTP server is often what a site can offer | Proposed |
-| D53 | **C1 addition.** File URIs carry a scheme: `pool://<sha256>` inside an enclave, `https://` where storage isn't shared; Grimoire verifies sha256 either way. Re-delivering a `pool://` file whose sha256 Grimoire already references gives `duplicate`, adds no second ref and changes nothing else (invariant 5). Outcomes and the D30 ledger are otherwise unchanged. H2's fixtures cover both schemes; the mock side gets a temporary pool | same enclave means no copy; HTTPS stays for split deployments; answers R1's "HTTPS or shared directory?" | Proposed |
-| D52 | **Would replace D34's staging layout and refine D4.** One content-addressed pool per enclave, layout `{root}/{ab}/{cd}/{sha256}` (v1's CAS layout). The path function and write rule (`{root}/tmp/<uuid>` → fsync → hash → rename; an existing target means identical bytes) live in `grimoire-contracts`. Harvester writes fetched files into the pool and records its ref; delivery moves no bytes, Grimoire verifies in place and adds its own ref. D4 becomes: Harvester drops its ref once every delivery referencing the file is terminal. A GC worker is the only deleter: a file goes only when its sha256 has zero refs, no non-terminal delivery references it, and it has been unreferenced ≥ 24 h. Invariant 2 applies within each schema; across schemas the pool deduplicates by construction. Service users share a group; directories setgid 2775 | Harvester and Grimoire share one enclave and one volume; copying ~136 GB between two stores buys nothing; two levels keep ~4M objects at ~60 per directory | Proposed |
-| D51 | **Would replace D34's database part.** One Postgres server, four schemas, separate roles: `harvester` (written only by the harvester role), `grimoire` (written only by the grimoire role; the harvester role has no access), `c1` (versioned views over Harvester's data, e.g. `c1.works_v1`, owned by Harvester and part of contract C1; Grimoire's only grant on Harvester data is SELECT on `c1`), and `pool` (`refs(sha256, owner, ref_id)`, each role inserts and deletes only its own rows via row-level security). D34's XML classification is unchanged. harvester-dmz never connects to this server and keeps its own local store | one server to run and back up; separate roles keep migrations independent; views make Harvester's data a contract, not a back channel (also gives citation lookup without HTTP, see R1 open questions) | Proposed |
+| D54 | **Supersedes D23's role and handoff wording.** Roles: `harvester-grimoire` runs inside the enclave beside Grimoire and is the only role with pool and Postgres access; `harvester-dmz` is optional and runs outside, for parties who push to us. harvester-grimoire always pulls from the DMZ (rsync or SFTP over SSH). DMZ back end is one of: (i) harvester-dmz with notify; (ii) harvester-dmz, poll only; (iii) a bare SFTP drop, poll only, with completeness from a done-marker agreed with the sender ("unchanged for N minutes" is a logged fallback); harvester-grimoire needs write access on the drop to remove verified packages. The DMZ never sees the pool and holds publisher content only until harvester-grimoire has verified and fetched it (invariant 14, D37). Publishers we can pull from directly need no DMZ. NAS: no Harvester | a DMZ is needed only when someone pushes to us; a bare SFTP server is often what a site can offer | Settled |
+| D53 | **C1 addition.** File URIs carry a scheme: `pool://<sha256>` inside an enclave, `https://` where storage isn't shared; Grimoire verifies sha256 either way. Re-delivering a `pool://` file whose sha256 Grimoire already references gives `duplicate`, adds no second ref and changes nothing else (invariant 5). Outcomes and the D30 ledger are otherwise unchanged. H2's fixtures cover both schemes; the mock side gets a temporary pool | same enclave means no copy; HTTPS stays for split deployments; answers R1's "HTTPS or shared directory?" | Settled |
+| D52 | **Supersedes D34's staging layout; refines D4.** One content-addressed pool per enclave, layout `{root}/{ab}/{cd}/{sha256}` (v1's CAS layout). The path function and write rule (`{root}/tmp/<uuid>` → fsync → hash → rename; an existing target means identical bytes) live in `grimoire-contracts`. Harvester writes fetched files into the pool and records its ref; delivery moves no bytes, Grimoire verifies in place and adds its own ref. D4 becomes: Harvester drops its ref once every delivery referencing the file is terminal. A GC worker is the only deleter: a file goes only when its sha256 has zero refs, no non-terminal delivery references it, and it has been unreferenced ≥ 24 h. Invariant 2 applies within each schema; across schemas the pool deduplicates by construction. Service users share a group; directories setgid 2775 | Harvester and Grimoire share one enclave and one volume; copying ~136 GB between two stores buys nothing; two levels keep ~4M objects at ~60 per directory | Settled |
+| D51 | **Supersedes D34's database part.** One Postgres server, four schemas, separate roles: `harvester` (written only by the harvester role), `grimoire` (written only by the grimoire role; the harvester role has no access), `c1` (versioned views over Harvester's data, e.g. `c1.works_v1`, owned by Harvester and part of contract C1; Grimoire's only grant on Harvester data is SELECT on `c1`), and `pool` (`refs(sha256, owner, ref_id)`, each role inserts and deletes only its own rows via row-level security). D34's XML classification is unchanged. harvester-dmz never connects to this server and keeps its own local store | one server to run and back up; separate roles keep migrations independent; views make Harvester's data a contract, not a back channel (also gives citation lookup without HTTP, see R1 open questions) | Settled |
 | D50 | Elsevier fetch: for every work, Harvester fetches the full PDF (Object Retrieval, `<eid>-main.pdf`) **always**, plus the article XML of whatever kind exists, recording the kind (`structured`, `raw`, `partial`, `metadata_only`, `none`). The PDF is fetched even when structured XML exists | the PDF is ground truth for evaluating, and possibly training, OCR and PDF → XML models (D35, R2 extraction); ~2–4 MB and 2 requests per work | Settled |
 | D49 | Elsevier inventory source: ScienceDirect's Article Metadata API (by ISSN and publication date, per year) lists what can be fetched. Scopus stays the source of catalog data (serial titles, source IDs, coverage) and citation counts. Works are keyed by the **unformatted** PII so the two join. Inventory always pages by cursor | ScienceDirect lists what the token can actually retrieve (PNE: 6,719 works vs Scopus's 6,462; 6,368 in both); ~2% of the prototype's keys were formatted old PIIs; offset paging on Scopus repeats and skips works | Settled |
 | D48 | The Elsevier adapter talks to the APIs with plain `requests` (same headers, same rate limit as the prototype); `elsapy` is dropped | removes a dependency that only wrapped HTTP calls and pinned `urllib3<2` | Settled |
@@ -176,7 +176,7 @@ New rows go on top. A decision changes only by a new row that supersedes it.
 | D37 | **Internal use only.** Publisher content and everything derived from it (chunks, vectors, summaries, trained models) stay inside the institution's network. No institutional content is ever copied to the NAS | the publishers' condition for allowing embedding: no competing with them | Settled |
 | D36 | A **decision-model port (C5)**: small trained classifiers that return a label and a calibrated confidence over HTTP. Each task has a confidence band; only the uncertain band escalates to an LLM task through C3 | cheap, fast filtering for cartography, entity mentions, section types and passage pre-filtering; dedup already works this way | Proposed |
 | D35 | Extraction (OCR, body extraction, MathML → LaTeX, formula and table recognition) is its own service and image, separate from Harvester. It runs as an HTTP service for new arrivals and as a C4 job for backfills | Harvester stays a plain acquisition server; extraction needs GPUs and heavy dependencies Harvester shouldn't carry | Proposed |
-| D34 | Harvester is a scheduled, unattended server with its own Postgres database (never shared with Grimoire) and a content-addressed staging store. It never parses, OCRs or embeds. Its one content judgement is classifying fetched XML as structured, raw, partial or metadata-only | the prototype's 1.38M-row SQLite will be written by a scheduler, the C1 client and a file server at once; classification decides whether the PDF must also be fetched | Proposed; D51 and D52 would replace its database and staging parts |
+| D34 | Harvester is a scheduled, unattended server with its own Postgres database (never shared with Grimoire) and a content-addressed staging store. It never parses, OCRs or embeds. Its one content judgement is classifying fetched XML as structured, raw, partial or metadata-only | the prototype's 1.38M-row SQLite will be written by a scheduler, the C1 client and a file server at once; classification decides whether the PDF must also be fetched | Settled (XML classification and the no-parsing rule); database and staging parts superseded by D51, D52 |
 | D33 | **Supersedes D21.** Harvester lives in its own repo. `contracts/` stays in Grimoire's repo and is published as the `grimoire-contracts` package, which Harvester pins | different runtime (always on, holds credentials, may sit in a DMZ), no ML dependencies, release cadence follows publisher APIs; the conformance kit carries the shared contract | Settled |
 | D32 | On the institutional server, Grimoire's `anthropic` adapter points at the site's LiteLLM gateway, which exposes the Anthropic Messages format. On the NAS the same adapter points at the Anthropic API directly. `openai_compatible` is for internal models or the gateway's OpenAI-format endpoints (e.g. embeddings) | the gateway already serves Claude Code this way; keeps structured output, and likely prompt caching | Settled |
 | D31 | Vectors carry a model ID. An `embedding_models` registry holds name, revision and dimension. Vector columns have no fixed dimension; a check enforces that each vector matches its model's dimension. Paper vectors get one partial HNSW index per active model. Chunk vectors need no ANN index (D13 compares them exhaustively). Revises invariant 4 | the chunk model is chosen by eval (D41) and may change; models must coexist during a re-embed that takes weeks; deployments may use different models | Proposed |
@@ -187,7 +187,7 @@ New rows go on top. A decision changes only by a new row that supersedes it.
 | D26 | ~~The chunk embedding model and its dimension are chosen on the retrieval eval set before any large backfill~~ | — | Superseded by D41 |
 | D25 | Provenance granularity: paragraph or chunk → section or chapter → file (sha256) → paper or book; page range too when the source has pages | any result leads to where it came from; XML has sections but no pages | Settled; refined by D29 |
 | D24 | Each publisher is a small Python adapter over a shared base. API key and institutional token live only in config. Elsevier first. Whether a config-only generic adapter is enough is decided after the second publisher | one publisher cannot show what is common | Settled (by D34's layout) |
-| D23 | Harvester is one codebase with roles: `all` (beside Grimoire) and `edge` (standalone in a DMZ, receiving SFTP drops or running a listener). The inner Harvester always fetches from the edge, after polling or a notification | publishers deliver into a DMZ; the same code runs in both places | Settled; D54 would replace its role and handoff wording |
+| D23 | ~~Harvester is one codebase with roles: `all` (beside Grimoire) and `edge` (standalone in a DMZ, receiving SFTP drops or running a listener). The inner Harvester always fetches from the edge, after polling or a notification~~ | — | Superseded by D54 |
 | D22 | Docker Compose is the deployment format at every site | TrueNAS runs it, and so does any Docker or Podman host | Settled |
 | D21 | ~~One repo, two packages and two images (grimoire, harvester); `contracts/` shared; a test forbids Harvester from importing Grimoire code~~ | — | Superseded by D33 |
 | D20 | Every plan made before 2026-10-14 is superseded; each old issue gets an explicit disposition | the vision and requirements changed | Settled |
@@ -206,7 +206,7 @@ New rows go on top. A decision changes only by a new row that supersedes it.
 | D7 | Postgres replaces SQLite on both deployments (approved 2026-10-14) | invariants become structural; concurrent writers; networked layers | Settled |
 | D6 | Batch compute is push-based: Grimoire's queue → dispatcher → configurable runner (local, Slurm, AWS Batch) | pull workers would force an always-on AWS instance | Settled |
 | D5 | ~~Full provenance: every retrievable unit resolves to a stored file and page range~~ | — | Superseded by D29 |
-| D4 | Harvester is transient storage; it notifies Grimoire, and Grimoire is the permanent store of files and RAG units | one source of truth; Harvester stays simple | Settled; D52 would refine its deletion mechanics |
+| D4 | Harvester is transient storage; it notifies Grimoire, and Grimoire is the permanent store of files and RAG units | one source of truth; Harvester stays simple | Settled; deletion mechanics refined by D52 |
 | D3 | Three layers: Harvester (ingestion) → Grimoire (information) → Claude / chat clients (query) | separates acquisition, knowledge and answering | Settled |
 | D2 | Independent deployments (personal NAS, institutional server) share one codebase; neither queries the other | sites have separate networks and corpora | Settled |
 | D1 | Grimoire and Harvester are Rodrigo's personal projects; each site runs its own deployment | keeps the project independent of any one deployment | Settled |
@@ -217,23 +217,23 @@ The same images and schema run everywhere. A profile is configuration only: runn
 
 | Setting | NAS (personal) | Institutional server | Institutional HPC (batch only) |
 | --- | --- | --- | --- |
-| Services | Grimoire, Postgres, GROBID, translation-server, extraction (optional) | same + extraction service, decision-model service, dispatcher and collector. Harvester runs beside it in its own stack | job images under Apptainer |
+| Services | Grimoire, Postgres, GROBID, translation-server, extraction (optional) | same + extraction service, decision-model service, dispatcher and collector. `harvester-grimoire` beside it, sharing Postgres and the file pool (D51, D52) | job images under Apptainer |
 | Runners | `local` (or `aws-batch` / a rented GPU for a one-off backfill) | `slurm` CPU target, `slurm` GPU target, optionally `aws-batch` | — |
 | LLM | `anthropic` adapter → Anthropic API | `anthropic` adapter → site LiteLLM gateway | — |
 | Embeddings at query time | local CPU model | CPU query encoder (D43); gateway or GPU service as fallback | — |
 | Model rules (D39) | no origin restriction | per site profile | per site profile |
-| Files | ZFS dataset (default recordsize); Postgres on a `recordsize=16K` dataset | TB-scale volume for PDFs; SSD for Postgres | shared staging filesystem |
+| Files | ZFS dataset (default recordsize); Postgres on a `recordsize=16K` dataset | one shared content-addressed pool on a TB-scale volume (D52); SSD for Postgres | shared staging filesystem |
 | Starting size | existing X9SCM-F box | ~8 vCPU, 32 GB RAM, a few hundred GB SSD + bulk storage (first guess) | per job |
 | Auth | none, LAN only | none inside the site network; never exposed outside (D37) | cluster accounts |
 
-**Packaging (D22, D23, D33):** each site runs Docker Compose stacks.
+**Packaging (D22, D33, D54):** each site runs Docker Compose stacks.
 - **Grimoire repo:** builds `grimoire`, `grimoire-extract` and `grimoire-decide`, plus one job image per task family.
 - **Harvester repo:** builds `harvester`.
 
 What each site runs:
 - **NAS:** Grimoire, Postgres and GROBID.
-- **Institutional server:** adds Harvester in the `all` role, the extraction service and the decision-model service.
-- **DMZ host** (if needed): Harvester alone, in the `edge` role.
+- **Institutional server:** adds `harvester-grimoire`, the extraction service and the decision-model service, sharing one Postgres server and one file pool (D51, D52).
+- **DMZ host** (only if someone pushes to us): `harvester-dmz`, or a bare SFTP drop (D54).
 
 ### Site profiles
 
@@ -363,34 +363,54 @@ Harvester never writes to Grimoire's database or file store, and Grimoire never 
 
 Harvester is a plain, unattended server: a scheduler, publisher adapters, a staging store, a C1 client and a small file server (D34). It does no parsing.
 
-**Roles (D23).** One image runs in one of two roles; only the inner Harvester speaks C1.
+**Roles (D54).** One image, two roles. Only `harvester-grimoire` speaks C1, and only it touches the pool and Postgres.
 
 | Role | Where it runs | What it does |
 | --- | --- | --- |
-| `all` | beside Grimoire, in its own compose stack | runs publisher adapters, collects packages from edges, stages files, speaks C1 |
-| `edge` | standalone on a DMZ host | receives SFTP drops or runs a listener; checks each package is complete; holds it until the inner Harvester has it |
+| `harvester-grimoire` | inside the enclave, beside Grimoire | runs publisher adapters, pulls from the DMZ if there is one, writes files into the shared pool, speaks C1 |
+| `harvester-dmz` (optional) | outside, on a DMZ host | receives pushed deliveries (SFTP or a listener); checks each package is complete; holds it until harvester-grimoire has fetched and verified it |
 
-**Edge to inner handoff.** The inner Harvester always fetches, by rsync over SSH from the edge. The edge only receives files from publishers and answers "what is ready?". `handoff.mode` sets how the inner side learns a package is ready:
+A DMZ exists only when someone must push to us. Publishers we can pull from directly need none. The DMZ never sees the pool, and holds publisher content only until harvester-grimoire has it (invariant 14, D37).
 
-| `handoff.mode` | How the inner side learns a package is ready | Connections the firewall must allow |
-| --- | --- | --- |
-| `poll` (default) | asks the edge every `handoff.poll_interval` | inner → edge (SSH, HTTPS) |
-| `notify` | the edge sends a short "package ready" message; the inner side also polls on a long interval in case a message is lost | the same, plus one HTTPS endpoint edge → inner |
+**DMZ to enclave handoff.** harvester-grimoire always pulls, by rsync or SFTP over SSH. The DMZ back end is one of:
 
-After fetching, the inner side checks the hashes and marks the package received on the edge, which then deletes its copy. The edge never holds credentials for the inside network.
+| Back end | How harvester-grimoire learns a package is ready | How completeness is known | Connections the firewall must allow |
+| --- | --- | --- | --- |
+| (i) harvester-dmz, `notify` | a short "package ready" message, plus a long-interval poll in case one is lost | harvester-dmz checks the package | enclave → DMZ (SSH, HTTPS), plus one HTTPS endpoint DMZ → enclave |
+| (ii) harvester-dmz, `poll` (default) | asks the DMZ every `handoff.poll_interval` | harvester-dmz checks the package | enclave → DMZ (SSH, HTTPS) |
+| (iii) bare SFTP drop | polls the drop | a done-marker agreed with the sender; "unchanged for N minutes" is a fallback, logged whenever used | enclave → DMZ (SSH); harvester-grimoire needs write access to remove verified packages |
 
-**Database.** A separate Postgres database and role. A small site may host it on the same Postgres server, but it is never shared with Grimoire. Tables, mapped from the prototype:
+After fetching, harvester-grimoire checks the hashes, then marks the package received (i, ii) or removes it from the drop (iii). The DMZ never holds credentials for the inside network.
+
+**Database (D51).** One Postgres server per enclave, shared with Grimoire, with four schemas and separate roles:
+
+- `harvester`: written only by the harvester role. Tables below.
+- `grimoire`: written only by the grimoire role; the harvester role has no access.
+- `c1`: versioned views over Harvester's data (`c1.works_v1`, …), owned by Harvester and part of contract C1. Grimoire's only grant on Harvester data is SELECT on `c1`; it never reads `harvester.*`.
+- `pool`: `refs(sha256, owner, ref_id)`. Each role inserts and deletes only its own rows (row-level security).
+
+harvester-dmz never connects to this server; it keeps a local store of its own.
+
+`harvester` schema tables, mapped from the prototype:
 
 | Table | Holds | From the prototype |
 | --- | --- | --- |
 | `publishers`, `journals` | catalog: priority (P0–P2), ISSNs, start year, enabled flag, RAG-use note | same tables |
 | `works` | one row per publisher record: identifiers, CSL-JSON metadata, inventory status, entitlement status, XML kind | `articles`; Elsevier-only columns move to a `publisher_data` JSON column |
-| `objects` | staged files: sha256, role, media type, size, staging path | `article_assets` |
+| `objects` | fetched files: sha256, role, media type, size (the path follows from the sha256, D52) | `article_assets` |
 | `requests` | every publisher call, with status and quota headers | `request_log` |
 | `inventory_shards` | resumable inventory progress per journal and year | same |
 | `deliveries` | C1 payloads sent: manifest, status, per-record outcomes from Grimoire | new |
 
-Staged files sit under `staging/<sha256[0:2]>/<sha256>`. A file is deleted only after Grimoire reports a terminal status for every delivery that references it.
+**Files (D52).** Harvester writes fetched files straight into the enclave's shared content-addressed pool, `{root}/{ab}/{cd}/{sha256}`, and records a ref in `pool.refs`.
+
+- **Writes:** to `{root}/tmp/<uuid>`, then fsync, hash and rename into place. If the target already exists, the bytes are identical.
+- **Delivery moves no bytes:** the manifest names `pool://<sha256>` (D53), Grimoire verifies the hash in place and adds its own ref.
+- **Harvester drops its ref** once every delivery referencing the file has a terminal outcome (D4).
+- **Deletion:** a GC worker is the only deleter. A file goes only when its sha256 has zero refs, no non-terminal delivery references it, and it has been unreferenced for at least 24 h.
+- **Permissions:** service users share a group; directories are setgid 2775.
+
+The path function and write rule live in `grimoire-contracts`, so both sides compute them identically.
 
 **Code layout, reorganising the prototype:**
 
@@ -689,7 +709,7 @@ Postgres (D7) with pgvector and ParadeDB pg_search (D8, tested in S0). The v1 in
 | Entity | Holds | Notes |
 | --- | --- | --- |
 | `items` | one bibliographic work | `source_tier` (personal / institutional), `identifiers` (DOI, PII, OpenAlex, ISBN), `flags` (retracted, corrected) |
-| `files` | content hash, media type, size, storage URI, `license_id`, `received_via` (payload ID) | an item can have several files and several versions of one role |
+| `files` | content hash, media type, size, `license_id`, `received_via` (payload ID) | an item can have several files and several versions of one role. No path column: the path follows from the hash in the shared pool (D52), as in v1's CAS. Each row holds a ref in `pool.refs` |
 | `payloads` | C1 deliveries | manifest, status, per-record outcomes (the D30 ledger) |
 | `item_artifacts` | derived outputs: TEI, Markdown, OCR text, MathML → LaTeX, formula and table crops | unique on (input hash, tool, tool version); a re-parse is a new row, never an overwrite |
 | `chunks` | retrievable passages | NOT NULL `artifact_id`, `anchor_level`, `section_path` (empty only when `anchor_level = item`); nullable `page_start`, `page_end`, `bbox`, `paragraph_index`; `section_type`; `context_prefix` (E3) |
