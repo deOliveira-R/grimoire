@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic test fixture. Written by hand to mirror the structure of Elsevier
+     Article Retrieval XML (namespaces, element names, nesting). It contains no
+     publisher text: real articles must never be committed to this repo (D37). -->
+<full-text-retrieval-response xmlns="http://www.elsevier.com/xml/svapi/article/dtd"
+    xmlns:prism="http://prismstandard.org/namespaces/basic/2.0/"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:xocs="http://www.elsevier.com/xml/xocs/dtd"
+    xmlns:ce="http://www.elsevier.com/xml/common/dtd"
+    xmlns:sb="http://www.elsevier.com/xml/common/struct-bib/dtd"
+    xmlns:mml="http://www.w3.org/1998/Math/MathML">
+  <coredata>
+    <prism:doi>10.9999/test.2020.000001</prism:doi>
+    <dc:title>A synthetic study of neutron flux in a test lattice</dc:title>
+    <prism:publicationName>Annals of Nuclear Energy</prism:publicationName>
+    <prism:coverDate>2020-01-01</prism:coverDate>
+    <pii>S0000000000000001</pii>
+  </coredata>
+  <originalText>
+    <xocs:doc>
+      <xocs:serial-item>
+        <article>
+          <head>
+            <ce:abstract>
+              <ce:section-title>Abstract</ce:section-title>
+              <ce:abstract-sec>
+                <ce:simple-para>We compute the flux in a synthetic lattice and compare two methods.</ce:simple-para>
+              </ce:abstract-sec>
+            </ce:abstract>
+          </head>
+          <body>
+            <ce:sections>
+              <ce:section>
+                <ce:label>1</ce:label>
+                <ce:section-title>Introduction</ce:section-title>
+                <ce:para>Lattice codes have been compared before <ce:cross-ref refid="bib1">Doe et al., 2001</ce:cross-ref>. A later benchmark extended this work <ce:cross-refs refid="bib2 bib3">Roe, 2005; Poe, 2010</ce:cross-refs>.</ce:para>
+                <ce:para>This paragraph has no citation and states the aim.</ce:para>
+              </ce:section>
+              <ce:section>
+                <ce:label>2</ce:label>
+                <ce:section-title>Method</ce:section-title>
+                <ce:section>
+                  <ce:label>2.1</ce:label>
+                  <ce:section-title>Transport equation</ce:section-title>
+                  <ce:para>The flux satisfies <mml:math><mml:mi>k</mml:mi><mml:mo>=</mml:mo><mml:mn>1</mml:mn></mml:math> at criticality.</ce:para>
+                </ce:section>
+              </ce:section>
+            </ce:sections>
+          </body>
+          <tail>
+            <ce:bibliography>
+              <ce:section-title>References</ce:section-title>
+              <ce:bibliography-sec>
+                <ce:bib-reference id="bib1">
+                  <ce:label>Doe et al., 2001</ce:label>
+                  <sb:reference>
+                    <sb:contribution>
+                      <sb:authors><sb:author><ce:given-name>J.</ce:given-name><ce:surname>Doe</ce:surname></sb:author></sb:authors>
+                      <sb:title><sb:maintitle>An earlier lattice comparison</sb:maintitle></sb:title>
+                    </sb:contribution>
+                    <sb:host>
+                      <sb:issue>
+                        <sb:series>
+                          <sb:title><sb:maintitle>Ann. Nucl. Energy</sb:maintitle></sb:title>
+                          <sb:volume-nr>28</sb:volume-nr>
+                        </sb:series>
+                        <sb:date>2001</sb:date>
+                      </sb:issue>
+                      <sb:pages><sb:first-page>101</sb:first-page></sb:pages>
+                    </sb:host>
+                  </sb:reference>
+                </ce:bib-reference>
+                <ce:bib-reference id="bib2">
+                  <ce:label>Roe, 2005</ce:label>
+                  <sb:reference>
+                    <sb:contribution><sb:title><sb:maintitle>A benchmark</sb:maintitle></sb:title></sb:contribution>
+                    <sb:host>
+                      <sb:issue>
+                        <sb:series>
+                          <sb:title><sb:maintitle>Nuclear Engineering and Design</sb:maintitle></sb:title>
+                          <sb:volume-nr>235</sb:volume-nr>
+                        </sb:series>
+                      </sb:issue>
+                      <sb:pages><sb:first-page>50</sb:first-page></sb:pages>
+                    </sb:host>
+                  </sb:reference>
+                  <ce:doi>10.9999/TEST.2005.000002</ce:doi>
+                </ce:bib-reference>
+                <ce:bib-reference id="bib3">
+                  <ce:label>Poe, 2010</ce:label>
+                  <ce:other-ref><ce:textref>Poe, P., 2010. A free-text report reference, OECD/NEA.</ce:textref></ce:other-ref>
+                </ce:bib-reference>
+              </ce:bibliography-sec>
+            </ce:bibliography>
+          </tail>
+        </article>
+      </xocs:serial-item>
+    </xocs:doc>
+  </originalText>
+</full-text-retrieval-response>
