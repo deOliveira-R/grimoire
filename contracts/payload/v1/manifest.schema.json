@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://grimoire.invalid/contracts/payload/v1/manifest.schema.json",
+  "title": "C1 Payload manifest, version 1",
+  "description": "One payload announced by Harvester to Grimoire (R1, contract C1). Harvester validates every manifest against this schema before sending; Grimoire answers 422 manifest_invalid to one that fails. Within v1 changes are additive: new optional fields only. Limits that JSON Schema cannot express (5 MB of manifest JSON; record_id unique within the payload) are enforced by Grimoire and listed in fixtures/README.md. Grimoire checks size limits (5 MB, 1,000 records) before the schema and answers 413 payload_too_large; maxItems here is Harvester's pre-send check.",
+  "type": "object",
+  "required": ["manifest_version", "payload_id", "created_at", "source", "records"],
+  "additionalProperties": false,
+  "properties": {
+    "manifest_version": {"const": 1},
+    "payload_id": {
+      "description": "Unique per Harvester instance and stable across retries: the idempotency key.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "created_at": {"type": "string", "format": "date-time"},
+    "source": {"$ref": "#/$defs/source"},
+    "callback_url": {
+      "description": "Optional. Grimoire POSTs {payload_id, status, at} here on each status change. Polling stays authoritative.",
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://"
+    },
+    "records": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1000,
+      "items": {"$ref": "#/$defs/record"}
+    }
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "required": ["publisher", "channel", "harvester_version"],
+      "additionalProperties": false,
+      "properties": {
+        "publisher": {"description": "Publisher's display name, e.g. Elsevier.", "type": "string", "minLength": 1},
+        "publisher_key": {"description": "Harvester's publisher key, e.g. elsevier.", "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$"},
+        "channel": {"enum": ["tdm-api", "sftp", "manual", "local"]},
+        "license_id": {"description": "The licence the content arrives under; Grimoire stores it with every file. Required for publisher deliveries (tdm-api, sftp), optional for manual and local ingest.", "type": "string", "minLength": 1},
+        "harvester_version": {"type": "string", "minLength": 1}
+      },
+      "if": {"properties": {"channel": {"enum": ["tdm-api", "sftp"]}}},
+      "then": {"required": ["license_id"]}
+    },
+    "record": {
+      "type": "object",
+      "required": ["record_id", "kind", "identifiers", "metadata"],
+      "additionalProperties": false,
+      "properties": {
+        "record_id": {
+          "description": "Unique within the payload; outcomes are reported by it.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "kind": {"enum": ["work", "correction", "retraction", "withdrawal"]},
+        "identifiers": {"$ref": "#/$defs/identifiers"},
+        "target": {
+          "description": "Notices only: identifiers of the existing work the notice is about.",
+          "$ref": "#/$defs/identifiers"
+        },
+        "metadata": {"$ref": "#/$defs/csl"},
+        "xml_kind": {
+          "description": "Harvester's classification of the work's XML (D34, D50). 'none': the publisher had no XML. Optional; absent means not classified.",
+          "enum": ["structured", "raw", "partial", "metadata_only", "none"]
+        },
+        "publisher_type": {
+          "description": "The publisher's own document type code (Elsevier: fla, rev, sco, err, ret, ...), kept for audit. metadata.type is the normalised one.",
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/file"}
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "work"}}},
+          "then": {
+            "required": ["files"],
+            "properties": {"files": {"minItems": 1}, "target": false}
+          }
+        },
+        {
+          "if": {"properties": {"kind": {"enum": ["correction", "retraction", "withdrawal"]}}},
+          "then": {"required": ["target"]}
+        }
+      ]
+    },
+    "identifiers": {
+      "description": "At least one of doi, pii, publisher_id, isbn, report_number. DOIs are lowercased. pii is the unformatted form (letters and digits only).",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "doi": {"type": "string", "pattern": "^10\\.[0-9]{4,9}/[^A-Z\\s]+$"},
+        "pii": {"type": "string", "pattern": "^[A-Z0-9]+$"},
+        "publisher_id": {"type": "string", "minLength": 1},
+        "isbn": {"type": "string", "pattern": "^(97[89])?[0-9]{9}[0-9X]$"},
+        "report_number": {"type": "string", "minLength": 1},
+        "issn": {"description": "The container's ISSN, NNNN-NNNC. Not an identifier of the work, so it does not count towards the 'at least one' rule.", "type": "string", "pattern": "^[0-9]{4}-[0-9]{3}[0-9X]$"},
+        "eid": {"description": "Publisher's internal ID (Elsevier ScienceDirect EID), for audit.", "type": "string"}
+      },
+      "anyOf": [
+        {"required": ["doi"]},
+        {"required": ["pii"]},
+        {"required": ["publisher_id"]},
+        {"required": ["isbn"]},
+        {"required": ["report_number"]}
+      ]
+    },
+    "csl": {
+      "description": "Publisher metadata as CSL-JSON. Grimoire trusts it above GROBID extraction and below manual edits. Citation linking needs container-title, volume, page and DOI: send them whenever the publisher has them. page holds the page range, or the article number when there are no pages; number holds the raw article number. Other CSL variables are allowed.",
+      "type": "object",
+      "required": ["type", "title"],
+      "properties": {
+        "type": {"enum": ["article-journal", "paper-conference", "book", "chapter", "report", "thesis", "review", "entry", "document"]},
+        "title": {"type": "string", "minLength": 1},
+        "author": {"type": "array", "items": {"$ref": "#/$defs/csl_name"}},
+        "editor": {"type": "array", "items": {"$ref": "#/$defs/csl_name"}},
+        "issued": {"$ref": "#/$defs/csl_date"},
+        "container-title": {"type": "string"},
+        "volume": {"type": "string"},
+        "issue": {"type": "string"},
+        "page": {"type": "string"},
+        "number": {"type": "string"},
+        "DOI": {"type": "string", "pattern": "^10\\.[0-9]{4,9}/[^A-Z\\s]+$"},
+        "ISSN": {"type": "string"},
+        "abstract": {"type": "string"},
+        "keyword": {"type": "string"},
+        "language": {"type": "string"}
+      }
+    },
+    "csl_name": {
+      "type": "object",
+      "properties": {
+        "family": {"type": "string"},
+        "given": {"type": "string"},
+        "literal": {"type": "string"}
+      },
+      "anyOf": [{"required": ["family"]}, {"required": ["literal"]}]
+    },
+    "csl_date": {
+      "type": "object",
+      "properties": {
+        "date-parts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {"type": "integer"}
+          }
+        },
+        "literal": {"type": "string"}
+      },
+      "anyOf": [{"required": ["date-parts"]}, {"required": ["literal"]}]
+    },
+    "file": {
+      "type": "object",
+      "required": ["role", "uri", "sha256", "size_bytes", "media_type"],
+      "additionalProperties": false,
+      "properties": {
+        "role": {"enum": ["fulltext_pdf", "fulltext_xml", "fulltext_epub", "page_images", "supplement", "metadata_xml"]},
+        "uri": {
+          "description": "pool://<sha256> inside an enclave (D53); the hash in the URI equals sha256. https:// where storage isn't shared; it answers HEAD and GET with Range until the payload is terminal.",
+          "type": "string",
+          "pattern": "^(pool://[0-9a-f]{64}|https://\\S+)$"
+        },
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "size_bytes": {"type": "integer", "minimum": 0},
+        "media_type": {"type": "string", "pattern": "^[a-z]+/[a-z0-9.+-]+$"},
+        "xml_profile": {"enum": ["jats", "elsevier-ja", "springer-a++", "other"]},
+        "structured": {"description": "XML only: false marks raw-body XML (the text unsectioned).", "type": "boolean"},
+        "label": {"description": "Supplements and page images: the publisher's label, e.g. 'mmc1' or 'page 3'.", "type": "string"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"role": {"enum": ["fulltext_xml", "metadata_xml"]}}},
+          "then": {"required": ["xml_profile"]},
+          "else": {"properties": {"xml_profile": false, "structured": false}}
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<full-text-retrieval-response xmlns="http://www.elsevier.com/xml/svapi/article/dtd" xmlns:ce="http://www.elsevier.com/xml/common/dtd" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:prism="http://prismstandard.org/namespaces/basic/2.0/">
+<coredata><prism:doi>10.5555/jsrs.2024.000010</prism:doi><pii>S0000001924000010</pii><dc:title>Synthetic study 10 of coolant flow in a model reactor</dc:title></coredata>
+<ce:sections><ce:section><ce:section-title>Introduction</ce:section-title><ce:para>Synthetic paragraph about Synthetic study 10 of coolant flow in a model reactor.</ce:para></ce:section></ce:sections>
+</full-text-retrieval-response>
