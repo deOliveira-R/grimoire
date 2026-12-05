@@ -230,7 +230,8 @@ def build():
                 "status": "stored",
                 "records": {"r1": "new_version"},
                 "after": ["01-single-work-pool"],
-                "note": "Same identifiers as fixture 01, new PDF bytes.",
+                "note": "Same identifiers as fixture 01, new PDF bytes only. Versions are per role: "
+                "the item keeps 01's XML and gains a second PDF version; the old PDF stays stored.",
             },
         )
     )
@@ -241,7 +242,7 @@ def build():
             {
                 "http": 202,
                 "status": "stored",
-                "records": {"n1": "merged"},
+                "records": {"n1": "attached"},
                 "after": ["01-single-work-pool"],
                 "note": "Notice attaches to the target work.",
             },
@@ -254,7 +255,7 @@ def build():
             {
                 "http": 202,
                 "status": "stored",
-                "records": {"n2": "merged"},
+                "records": {"n2": "attached"},
                 "after": ["02-multi-record-https"],
                 "note": "Target r2 is flagged retracted.",
             },
@@ -300,11 +301,12 @@ def build():
             "12-too-many-records",
             too_many(work(10)),
             {
-                "http": 422,
-                "error": "manifest_invalid",
+                "http": 413,
+                "error": "payload_too_large",
                 "schema_valid": False,
                 "generated": True,
-                "note": "Not stored (1.4 MB): build it with too_many(). 1,001 records; the limit is 1,000.",
+                "note": "Not stored (1.4 MB): build it with too_many(). 1,001 records; the limit is "
+                "1,000. Grimoire checks size before the schema; maxItems is Harvester's pre-send check.",
             },
         )
     )
@@ -319,6 +321,20 @@ def build():
                 "error": "manifest_invalid",
                 "schema_valid": False,
                 "note": "Only an ISSN: no identifier of the work.",
+            },
+        )
+    )
+    no_licence = payload("fixture-14", [work(12)])
+    no_licence["source"] = {k: v for k, v in SOURCE.items() if k != "license_id"}
+    out.append(
+        (
+            "14-licence-missing",
+            no_licence,
+            {
+                "http": 422,
+                "error": "manifest_invalid",
+                "schema_valid": False,
+                "note": "Channel tdm-api without source.license_id.",
             },
         )
     )

@@ -20,20 +20,25 @@ Synthetic payloads for contract C1 (R1). Every file, title, author and identifie
 | 03 raw-body XML | `xml_kind: raw`, `structured: false`, pages instead of an article number |
 | 04 PDF only | `xml_kind: none` |
 | 05 duplicate | 01 again: `duplicate`, no second pool ref |
-| 06 new version | 01's identifiers with a new PDF: `new_version` |
-| 07 correction, 08 retraction | notices with `target`, attaching to 01 and 02 |
+| 06 new version | 01's identifiers with a new PDF only: `new_version` (versions are per role; 01's XML stays) |
+| 07 correction, 08 retraction | notices with `target`, `attached` to 01 and 02 |
 | 09 unknown notice target | `rejected` / `notice_target_unknown` |
 | 10 hash mismatch | one bad record, one good: `partially_stored` |
 | 11 unknown field | `422 manifest_invalid` (v1 is closed: `additionalProperties: false`) |
-| 12 too many records | `422`, 1,001 records |
+| 12 too many records | `413 payload_too_large`, 1,001 records (size is checked before the schema) |
 | 13 no work identifier | `422`, only an ISSN |
+| 14 no licence | `422`, channel `tdm-api` without `source.license_id` |
 
 ## Rules the schema can't express
+
+Grimoire enforces these before the schema, and answers `413 payload_too_large`:
+
+- The manifest JSON is at most 5 MB, with at most 1,000 records (the schema's `maxItems` is
+  Harvester's pre-send check).
 
 Grimoire enforces these and answers `422 manifest_invalid`:
 
 - `record_id` is unique within a payload.
-- The manifest JSON is at most 5 MB.
 - For a `pool://` URI, the hash in the URI equals `sha256`.
 
 Grimoire enforces these while fetching, per record:
@@ -41,18 +46,18 @@ Grimoire enforces these while fetching, per record:
 - `size_bytes` and `sha256` match the bytes (`size_mismatch`, `hash_mismatch`).
 - `media_type` matches the content (`unsupported_media_type`).
 
-## Choices in this draft, for review
+## Decisions (agreed by Harvester and Grimoire, for Rodrigo's H1 review)
 
 1. **Closed objects.** Unknown fields are rejected everywhere except inside `metadata`, where
-   any CSL variable is allowed. R1 says "Grimoire rejects unknown required fields"; a closed
-   schema is the strict reading. New optional fields arrive as a schema minor version that
-   both sides adopt.
-2. **`xml_kind` adds `none`** (D50): the publisher had no XML. R1's list lacks it.
-3. **`publisher_type`** carries the publisher's own type code (Elsevier `fla`, `err`, `ret`, …)
-   beside the normalised CSL `type`, for audit.
-4. **Article numbers.** In CSL `page` when there are no pages, and also in `number`, so
-   citation linking matches "vol. 143, 107455" either way.
-5. **`identifiers.issn` and `eid`** are allowed but do not count as identifiers of the work.
-6. **Notices** need `target`, and need no XML. A notice's own file is its PDF.
-7. **`license_id`** is optional on `source`. Should it be required for `tdm-api`?
+   any CSL variable is allowed (fixture 11). Harvester ignores unknown *response* fields.
+   Additive changes arrive as a manifest minor version both sides adopt.
+2. **`xml_kind` includes `none`** (D50): the publisher had no XML.
+3. **`publisher_type`** is optional and for audit only; Grimoire maps types from CSL `type`.
+4. **Article numbers** go in CSL `page` when there are no pages, and also in `number`.
+5. **Notices get their own outcome, `attached`:** a correction, retraction or withdrawal
+   applied to its target. `merged` stays "a duplicate work joined an existing item", so the
+   D30 ledger counts the two apart. R1's outcome list and D30 gain this value.
+6. **Versions are per role.** A new PDF for an existing item is `new_version`; its XML stays.
+7. **`source.license_id`** is required for `tdm-api` and `sftp`, optional for `manual` and
+   `local` (fixture 14).
 8. **`callback_url`** must be `https://`.

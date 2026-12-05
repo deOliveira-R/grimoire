@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://grimoire.invalid/contracts/payload/v1/manifest.schema.json",
   "title": "C1 Payload manifest, version 1",
-  "description": "One payload announced by Harvester to Grimoire (R1, contract C1). Harvester validates every manifest against this schema before sending; Grimoire answers 422 manifest_invalid to one that fails. Within v1 changes are additive: new optional fields only. Limits that JSON Schema cannot express (5 MB of manifest JSON; record_id unique within the payload) are enforced by Grimoire and listed in fixtures/README.md.",
+  "description": "One payload announced by Harvester to Grimoire (R1, contract C1). Harvester validates every manifest against this schema before sending; Grimoire answers 422 manifest_invalid to one that fails. Within v1 changes are additive: new optional fields only. Limits that JSON Schema cannot express (5 MB of manifest JSON; record_id unique within the payload) are enforced by Grimoire and listed in fixtures/README.md. Grimoire checks size limits (5 MB, 1,000 records) before the schema and answers 413 payload_too_large; maxItems here is Harvester's pre-send check.",
   "type": "object",
   "required": ["manifest_version", "payload_id", "created_at", "source", "records"],
   "additionalProperties": false,
@@ -37,9 +37,11 @@
         "publisher": {"description": "Publisher's display name, e.g. Elsevier.", "type": "string", "minLength": 1},
         "publisher_key": {"description": "Harvester's publisher key, e.g. elsevier.", "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$"},
         "channel": {"enum": ["tdm-api", "sftp", "manual", "local"]},
-        "license_id": {"description": "The licence the content arrives under; Grimoire records it on each file.", "type": "string", "minLength": 1},
+        "license_id": {"description": "The licence the content arrives under; Grimoire stores it with every file. Required for publisher deliveries (tdm-api, sftp), optional for manual and local ingest.", "type": "string", "minLength": 1},
         "harvester_version": {"type": "string", "minLength": 1}
-      }
+      },
+      "if": {"properties": {"channel": {"enum": ["tdm-api", "sftp"]}}},
+      "then": {"required": ["license_id"]}
     },
     "record": {
       "type": "object",

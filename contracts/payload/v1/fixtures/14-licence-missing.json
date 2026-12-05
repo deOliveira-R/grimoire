@@ -1,0 +1,70 @@
+{
+ "manifest_version": 1,
+ "payload_id": "fixture-14",
+ "created_at": "2026-12-05T12:00:00Z",
+ "source": {
+  "publisher": "Example Publisher",
+  "publisher_key": "example",
+  "channel": "tdm-api",
+  "harvester_version": "0.1.0"
+ },
+ "records": [
+  {
+   "record_id": "r12",
+   "kind": "work",
+   "identifiers": {
+    "doi": "10.5555/jsrs.2024.000012",
+    "pii": "S0000001924000012",
+    "issn": "0000-0019"
+   },
+   "metadata": {
+    "type": "article-journal",
+    "title": "Synthetic study 12 of coolant flow in a model reactor",
+    "author": [
+     {
+      "family": "Example",
+      "given": "Ada"
+     },
+     {
+      "family": "Sample",
+      "given": "Bo"
+     }
+    ],
+    "issued": {
+     "date-parts": [
+      [
+       2024,
+       3
+      ]
+     ]
+    },
+    "container-title": "Journal of Synthetic Reactor Studies",
+    "ISSN": "0000-0019",
+    "volume": "112",
+    "page": "110012",
+    "DOI": "10.5555/jsrs.2024.000012",
+    "number": "110012"
+   },
+   "xml_kind": "structured",
+   "publisher_type": "fla",
+   "files": [
+    {
+     "role": "fulltext_pdf",
+     "uri": "pool://564bafaa9a22fd4a733314236fc2e5c8a376f6fe2e1454d4b804307f89fa2216",
+     "sha256": "564bafaa9a22fd4a733314236fc2e5c8a376f6fe2e1454d4b804307f89fa2216",
+     "size_bytes": 344,
+     "media_type": "application/pdf"
+    },
+    {
+     "role": "fulltext_xml",
+     "uri": "pool://ddf97bbf819eb5cfbd042b8b854325a741af32e067790f008e87c342b128f2b9",
+     "sha256": "ddf97bbf819eb5cfbd042b8b854325a741af32e067790f008e87c342b128f2b9",
+     "size_bytes": 683,
+     "media_type": "application/xml",
+     "xml_profile": "elsevier-ja",
+     "structured": true
+    }
+   ]
+  }
+ ]
+}
