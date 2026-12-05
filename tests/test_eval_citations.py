@@ -7,17 +7,17 @@ from grimoire.eval.elsevier_xml import Reference
 
 
 def ref(**kw) -> Reference:
-    base = dict(
-        ref_id="b1",
-        doi=None,
-        journal=None,
-        volume=None,
-        first_page=None,
-        article_number=None,
-        year=None,
-        title=None,
-        raw_text="",
-    )
+    base = {
+        "ref_id": "b1",
+        "doi": None,
+        "journal": None,
+        "volume": None,
+        "first_page": None,
+        "article_number": None,
+        "year": None,
+        "title": None,
+        "raw_text": "",
+    }
     base.update(kw)
     return Reference(**base)
 
