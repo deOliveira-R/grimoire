@@ -1,0 +1,319 @@
+openapi: 3.1.0
+info:
+  title: Grimoire Payload API (C1)
+  version: 1.0.0-draft
+  summary: Harvester announces payloads; Grimoire pulls the files, verifies them and reports outcomes.
+  description: |
+    Contract C1 of the Grimoire v2 plan (region R1). Harvester announces a payload with its
+    manifest; Grimoire fetches every file (`https://`) or adopts it from the shared pool
+    (`pool://`, D53), checks sha256 and size, and reports one outcome per record. Harvester
+    deletes or releases its copy only once the payload reaches a terminal status (D4, D52).
+
+    Rules both sides follow:
+    - Idempotency: `payload_id` is the key. Re-sending an identical manifest returns the
+      original result (`200`); a different manifest under the same ID returns `409`.
+      Two manifests are identical when they are equal as JSON values: key order and
+      whitespace don't matter, every value does (including `created_at`). Harvester stores
+      the exact manifest it sent and re-sends that one, never a regenerated one.
+    - The manifest is immutable. A record that needs different files (a corrected hash or
+      size) goes in a new payload with a new `payload_id`.
+    - Integrity: Grimoire trusts nothing it hasn't hashed itself.
+    - Atomicity per record: a record is stored completely or not at all.
+    - Versioning: the path carries the major version. Within v1 changes are additive.
+      Harvester ignores unknown response fields. Grimoire rejects unknown request fields
+      with `422` (the manifest schema is closed).
+    - Pool refs (D52): for a `pool://` file, Grimoire holds its own `pool.refs` row for the
+      sha256 before it reports any non-`rejected` outcome for that record (`duplicate`
+      included, where it already held one). Harvester drops its own ref only after seeing
+      the outcome, so a file is never left with zero refs.
+    - Polling is authoritative. The optional callback is a hint and may be lost.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: /api/ingest/v1
+    description: Relative to the Grimoire host. The real host lives in each site's profile.
+security:
+  - harvesterToken: []
+tags:
+  - name: payloads
+paths:
+  /payloads:
+    post:
+      tags: [payloads]
+      operationId: announcePayload
+      summary: Announce a payload with its manifest
+      description: |
+        Validation order: size limits first (`413`), then the JSON Schema (`422`), then the
+        idempotency check (`200` or `409`). A new payload is accepted as `received` and
+        processed asynchronously.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./manifest.schema.json"
+      responses:
+        "202":
+          description: Accepted as a new payload.
+          headers:
+            Location:
+              description: The payload's status URL.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PayloadAccepted" }
+        "200":
+          description: Same `payload_id` and an identical manifest were already sent. Returns the existing status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PayloadAccepted" }
+        "400": { $ref: "#/components/responses/MalformedJson" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409":
+          description: Same `payload_id` with a different manifest (`payload_conflict`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "413":
+          description: More than 1,000 records, or more than 5 MB of manifest JSON (`payload_too_large`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: The manifest fails the schema (`manifest_invalid`). `details.errors` lists each violation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    get:
+      tags: [payloads]
+      operationId: listPayloads
+      summary: List payloads, for reconciliation
+      parameters:
+        - name: status
+          in: query
+          description: Filter by status. Repeat for several.
+          schema:
+            type: array
+            items: { $ref: "#/components/schemas/PayloadStatus" }
+          style: form
+          explode: true
+        - name: since
+          in: query
+          description: Only payloads received at or after this time (RFC 3339 UTC).
+          schema: { type: string, format: date-time }
+        - name: cursor
+          in: query
+          description: Opaque cursor from a previous page's `next_cursor`.
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+      responses:
+        "200":
+          description: A page of payload summaries, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PayloadPage" }
+        "400":
+          description: A bad filter or cursor.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /payloads/{payload_id}:
+    parameters:
+      - $ref: "#/components/parameters/PayloadId"
+    get:
+      tags: [payloads]
+      operationId: getPayload
+      summary: Status and per-record outcomes
+      responses:
+        "200":
+          description: The payload's status. `records` is complete once the status is terminal.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PayloadStatusResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /payloads/{payload_id}/retry:
+    parameters:
+      - $ref: "#/components/parameters/PayloadId"
+    post:
+      tags: [payloads]
+      operationId: retryPayload
+      summary: Re-fetch the failed records after Harvester fixed them
+      description: |
+        Moves a `partially_stored` or `rejected` payload back to `fetching`, for the
+        `rejected` records only. Records that already have an outcome keep it.
+
+        Retry fetches the **same** declared files again. It helps with transient failures
+        (`fetch_failed`: a timeout, or a pool file not yet written). It cannot fix
+        `hash_mismatch` or `size_mismatch`, since the manifest is immutable: send the
+        corrected record in a new payload.
+      responses:
+        "202":
+          description: Retry accepted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PayloadAccepted" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The payload is `stored`, or still working, so there is nothing to retry.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+webhooks:
+  payloadStatusChanged:
+    post:
+      summary: Optional callback to the manifest's `callback_url` on every status change
+      description: A hint only. Harvester must still poll; a lost callback never loses data.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payload_id, status, at]
+              properties:
+                payload_id: { type: string }
+                status: { $ref: "#/components/schemas/PayloadStatus" }
+                at: { type: string, format: date-time }
+      responses:
+        "2XX":
+          description: Received. Any other answer is ignored; Grimoire doesn't retry callbacks.
+components:
+  securitySchemes:
+    harvesterToken:
+      type: http
+      scheme: bearer
+      description: A bearer token issued per Harvester instance.
+  parameters:
+    PayloadId:
+      name: payload_id
+      in: path
+      required: true
+      description: Same rule as the manifest's `payload_id`.
+      schema: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }
+  responses:
+    MalformedJson:
+      description: The body isn't valid JSON (`manifest_invalid`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    Unauthorized:
+      description: Missing or bad bearer token (`unauthorized`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    NotFound:
+      description: No payload with that ID.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  schemas:
+    PayloadStatus:
+      description: |
+        Working: `received`, `fetching`. Terminal: `stored` (no record rejected),
+        `partially_stored` (some rejected, some not), `rejected` (all rejected, or the
+        manifest failed after acceptance).
+      type: string
+      enum: [received, fetching, stored, partially_stored, rejected]
+    RecordOutcome:
+      description: |
+        One per record; the ledger for invariant 1 (D30).
+        - `created`: a new item.
+        - `merged`: a duplicate work that joined an existing item.
+        - `new_version`: a new file version for an existing item (per file role).
+        - `duplicate`: identical files already stored; nothing changed.
+        - `attached`: a notice (correction, retraction, withdrawal) applied to its target.
+        - `rejected`: with an error code.
+        Any outcome other than `rejected` is reported only after Grimoire holds its pool
+        ref for every `pool://` file of the record (D52).
+      type: string
+      enum: [created, merged, new_version, duplicate, attached, rejected]
+    ErrorCode:
+      description: Stable codes. Messages are not stable; never match on them.
+      type: string
+      enum:
+        - manifest_invalid
+        - payload_conflict
+        - payload_too_large
+        - unauthorized
+        - not_found
+        - hash_mismatch
+        - size_mismatch
+        - fetch_failed
+        - unsupported_media_type
+        - identifier_missing
+        - notice_target_unknown
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { $ref: "#/components/schemas/ErrorCode" }
+        message: { type: string }
+        details: { type: object, additionalProperties: true }
+        request_id: { type: string }
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error: { $ref: "#/components/schemas/Error" }
+    PayloadAccepted:
+      type: object
+      required: [payload_id, status, status_url]
+      properties:
+        payload_id: { type: string }
+        status: { $ref: "#/components/schemas/PayloadStatus" }
+        status_url: { type: string, description: "Path of `GET /payloads/{payload_id}`." }
+    RecordResult:
+      type: object
+      required: [record_id, outcome]
+      properties:
+        record_id: { type: string }
+        outcome: { $ref: "#/components/schemas/RecordOutcome" }
+        item_id:
+          type: string
+          format: uuid
+          description: The Grimoire item (UUIDv7). Present for every outcome except `rejected`.
+        error:
+          $ref: "#/components/schemas/Error"
+          description: Present only when `outcome` is `rejected`.
+      allOf:
+        - if: { properties: { outcome: { const: rejected } } }
+          then: { required: [error] }
+          else: { required: [item_id] }
+    PayloadStatusResponse:
+      type: object
+      required: [payload_id, status, received_at, records]
+      properties:
+        payload_id: { type: string }
+        status: { $ref: "#/components/schemas/PayloadStatus" }
+        received_at: { type: string, format: date-time }
+        finished_at:
+          type: string
+          format: date-time
+          description: Present once the status is terminal.
+        records:
+          type: array
+          items: { $ref: "#/components/schemas/RecordResult" }
+    PayloadSummary:
+      type: object
+      required: [payload_id, status, received_at]
+      properties:
+        payload_id: { type: string }
+        status: { $ref: "#/components/schemas/PayloadStatus" }
+        received_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        record_count: { type: integer, minimum: 0 }
+    PayloadPage:
+      type: object
+      required: [payloads]
+      properties:
+        payloads:
+          type: array
+          items: { $ref: "#/components/schemas/PayloadSummary" }
+        next_cursor:
+          type: [string, "null"]
+          description: Pass as `cursor` for the next page. Null on the last page.

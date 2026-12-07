@@ -1,0 +1,135 @@
+{
+ "01-single-work-pool": {
+  "http": 202,
+  "status": "stored",
+  "records": {
+   "r1": "created"
+  },
+  "schema_valid": true
+ },
+ "02-multi-record-https": {
+  "http": 202,
+  "status": "stored",
+  "records": {
+   "r2": "created",
+   "r3": "created",
+   "r4": "created"
+  },
+  "schema_valid": true
+ },
+ "03-raw-body-xml": {
+  "http": 202,
+  "status": "stored",
+  "records": {
+   "r5": "created"
+  },
+  "schema_valid": true
+ },
+ "04-pdf-only": {
+  "http": 202,
+  "status": "stored",
+  "records": {
+   "r6": "created"
+  },
+  "schema_valid": true
+ },
+ "05-duplicate": {
+  "http": 202,
+  "status": "stored",
+  "records": {
+   "r1": "duplicate"
+  },
+  "after": [
+   "01-single-work-pool"
+  ],
+  "note": "Same files as fixture 01; no second pool ref (D53).",
+  "schema_valid": true
+ },
+ "06-new-version": {
+  "http": 202,
+  "status": "stored",
+  "records": {
+   "r1": "new_version"
+  },
+  "after": [
+   "01-single-work-pool"
+  ],
+  "note": "Same identifiers as fixture 01, new PDF bytes only. Versions are per role: the item keeps 01's XML and gains a second PDF version; the old PDF stays stored.",
+  "schema_valid": true
+ },
+ "07-correction": {
+  "http": 202,
+  "status": "stored",
+  "records": {
+   "n1": "attached"
+  },
+  "after": [
+   "01-single-work-pool"
+  ],
+  "note": "Notice attaches to the target work.",
+  "schema_valid": true
+ },
+ "08-retraction": {
+  "http": 202,
+  "status": "stored",
+  "records": {
+   "n2": "attached"
+  },
+  "after": [
+   "02-multi-record-https"
+  ],
+  "note": "Target r2 is flagged retracted.",
+  "schema_valid": true
+ },
+ "09-notice-target-unknown": {
+  "http": 202,
+  "status": "rejected",
+  "records": {
+   "n3": [
+    "rejected",
+    "notice_target_unknown"
+   ]
+  },
+  "schema_valid": true
+ },
+ "10-hash-mismatch": {
+  "http": 202,
+  "status": "partially_stored",
+  "records": {
+   "r7": [
+    "rejected",
+    "hash_mismatch"
+   ],
+   "r8": "created"
+  },
+  "note": "r7's declared sha256 is wrong; the served bytes are fine. The rest of the payload continues.",
+  "schema_valid": true
+ },
+ "11-unknown-field": {
+  "http": 422,
+  "error": "manifest_invalid",
+  "schema_valid": false
+ },
+ "12-too-many-records": {
+  "http": 413,
+  "error": "payload_too_large",
+  "schema_valid": false,
+  "generated": true,
+  "note": "Not stored (1.4 MB): build it with too_many(). 1,001 records; the limit is 1,000. Grimoire checks size before the schema; maxItems is Harvester's pre-send check."
+ },
+ "13-identifier-missing": {
+  "http": 422,
+  "error": "manifest_invalid",
+  "schema_valid": false,
+  "note": "Only an ISSN: no identifier of the work."
+ },
+ "14-licence-absent": {
+  "http": 202,
+  "status": "stored",
+  "records": {
+   "r12": "created"
+  },
+  "note": "Channel tdm-api without source.license_id: stored, and flagged metadata-incomplete on Grimoire's side (D56). A licence never gates content.",
+  "schema_valid": true
+ }
+}
