@@ -1,6 +1,6 @@
 """C1 conformance suite: runs the v1 fixtures against a real Payload API.
 
-    pytest contracts/payload/v1/conformance/ \
+    pytest contracts/conformance/ \
         --target https://grimoire.example.org/api/ingest/v1 --token "$C1_TOKEN" \
         --pool-root /path/to/the/targets/pool \
         [--files-base https://harvester.example.org/files/]
@@ -23,15 +23,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import uuid
 from pathlib import Path
 
 import pytest
+from grimoire_contracts.payload import FIXTURES_DIR, load_fixture
+from grimoire_contracts.payload import load_expected as load_expected  # re-exported for the tests
+from grimoire_contracts.pool import pool_path, write_bytes
 
-V1 = Path(__file__).resolve().parent.parent
-FIXTURES = V1 / "fixtures"
-FILES = FIXTURES / "files"
+FILES = FIXTURES_DIR / "files"
 FIXTURE_FILES_BASE = "https://harvester.example.org/files/"
 
 
@@ -60,31 +59,16 @@ def target(request: pytest.FixtureRequest) -> str:
     return url.rstrip("/")
 
 
-def pool_path(root: Path, sha256: str) -> Path:
-    """D52 layout. Same rule as Grimoire's CAS.path_for_hash."""
-    return root / sha256[:2] / sha256[2:4] / sha256
-
-
 def seed_pool(root: Path) -> int:
     """Copy fixture files into a pool with the D52 write rule. Returns files written."""
     written = 0
-    tmp_dir = root / "tmp"
-    tmp_dir.mkdir(parents=True, exist_ok=True)
     for src in sorted(FILES.iterdir()):
-        sha = src.name
-        data = src.read_bytes()
-        dest = pool_path(root, sha)
+        dest = pool_path(root, src.name)
         if dest.exists():
-            if hashlib.sha256(dest.read_bytes()).hexdigest() != sha:
+            if hashlib.sha256(dest.read_bytes()).hexdigest() != src.name:
                 raise RuntimeError(f"pool file {dest} exists with different bytes")
             continue
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = tmp_dir / str(uuid.uuid4())
-        with tmp.open("wb") as fh:
-            fh.write(data)
-            fh.flush()
-            os.fsync(fh.fileno())
-        tmp.replace(dest)
+        write_bytes(root, src.read_bytes())
         written += 1
     return written
 
@@ -122,12 +106,8 @@ def poll_timeout(request: pytest.FixtureRequest) -> float:
     return request.config.getoption("--poll-timeout")
 
 
-def load_expected() -> dict:
-    return json.loads((FIXTURES / "expected.json").read_text())
-
-
 def load_manifest(name: str) -> dict:
-    return json.loads((FIXTURES / f"{name}.json").read_text())
+    return load_fixture(name)
 
 
 def schemes(manifest: dict) -> set[str]:

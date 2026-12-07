@@ -124,7 +124,7 @@ Each contract is a versioned spec with fixtures, a mock of the other side and a 
 
 | Contract | Between | Transport | Spec lives in | Defined in |
 | --- | --- | --- | --- | --- |
-| C1 · Payload API | Harvester → Grimoire | HTTPS + JSON; Grimoire fetches files over HTTPS | `contracts/payload/v1/` (OpenAPI + JSON Schema) | R1 |
+| C1 · Payload API | Harvester → Grimoire | HTTPS + JSON; Grimoire fetches files over HTTPS | `contracts/src/grimoire_contracts/payload/v1/` (OpenAPI + JSON Schema), packaged as `grimoire-contracts` | R1 |
 | C2 · Retrieval API | Grimoire → any consumer | HTTPS + JSON; MCP is a thin adapter | `contracts/retrieval/v2/` (OpenAPI) | R2 |
 | C3 · LLM port | Grimoire code → LLM providers or gateways | in-process Python interface; adapters speak Anthropic or OpenAI-compatible HTTP | `src/grimoire/llm/port.py` + `contracts/llm/` (task schemas) | R3 |
 | C4 · Job contract | Grimoire dispatcher → runners → job containers | JobSpec / result JSON; OCI images under Docker or Apptainer | `contracts/jobs/v1/` (JSON Schema) | R4 |
@@ -577,13 +577,13 @@ The kit lets Harvester be built and tested against the contract with no running 
 
 | Piece | Path in the Grimoire repo | Used by |
 | --- | --- | --- |
-| OpenAPI spec | `contracts/payload/v1/openapi.yaml` | both |
-| Manifest JSON Schema | `contracts/payload/v1/manifest.schema.json` | Harvester validates before sending |
-| Fixtures (~12 payloads) | `contracts/payload/v1/fixtures/` | both (list below) |
-| Mock Grimoire | `grimoire contract mock payload --port 8099` | Harvester's CI: accepts payloads, fetches files, returns scripted outcomes |
-| Mock Harvester file server | `grimoire contract mock files --dir fixtures/` | Grimoire's CI |
-| Conformance suite | `pytest contracts/payload/v1/conformance/ --target <url>` | runs against either side's real implementation |
-| Package | `grimoire-contracts` (D33) | Harvester pins a version |
+| OpenAPI spec | `contracts/src/grimoire_contracts/payload/v1/openapi.yaml` | both |
+| Manifest JSON Schema | `contracts/src/grimoire_contracts/payload/v1/manifest.schema.json`; `grimoire_contracts.payload.validate_manifest()` | Harvester validates before sending |
+| Fixtures (14 payloads) | `contracts/src/grimoire_contracts/payload/v1/fixtures/`, with `expected.json` | both (list below) |
+| Mock Grimoire | `python -m grimoire_contracts.mock payload --port 8099 --pool-root DIR` | Harvester's tests: in-memory C1 server; verifies `pool://` and `https://` files, gives D55 outcomes; no Postgres |
+| Mock Harvester file server | `python -m grimoire_contracts.mock files --port 8098 [--certfile --keyfile]` | Grimoire's CI; HTTPS with a throwaway cert, since C1 file URIs are `https://` |
+| Conformance suite | `pytest contracts/conformance/ --target <url> --pool-root <dir> --files-base <url>` | runs against either side's real implementation |
+| Package | `grimoire-contracts` in `contracts/` (D33): schema, fixtures, `validate_manifest`, the D52 `pool_path` and write rule, enums, mocks; depends on jsonschema only, never imports `grimoire` | Harvester pins a tag: `grimoire-contracts @ git+https://github.com/deOliveira-R/grimoire.git@contracts-v1.0.0#subdirectory=contracts` |
 
 The ~12 fixtures:
 - valid single-record and multi-record payloads;

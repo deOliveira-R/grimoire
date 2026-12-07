@@ -18,6 +18,7 @@ TERMINAL = {"stored", "partially_stored", "rejected"}
 # Stored fixtures, in the numeric order the suite must send them.
 ORDERED = sorted(name for name, exp in EXPECTED.items() if not exp.get("generated"))
 _done: set[str] = set()  # fixtures that reached their expected result in this session
+_sent: dict[str, dict] = {}  # the exact manifest sent for each fixture, for re-sends
 
 
 def _outcome(expected: object) -> tuple[str, str | None]:
@@ -61,6 +62,7 @@ def _prepare(name: str, pool_root, files_base) -> dict:
 def test_fixture(name: str, client, pool_root, files_base, poll_timeout: float) -> None:
     exp = EXPECTED[name]
     manifest = _prepare(name, pool_root, files_base)
+    _sent[name] = manifest
     resp = client.post("/payloads", json=manifest)
     assert resp.status_code == exp["http"], resp.text
 
@@ -85,10 +87,14 @@ def test_fixture(name: str, client, pool_root, files_base, poll_timeout: float) 
 
 @pytest.mark.parametrize("name", [n for n in ORDERED if EXPECTED[n]["http"] == 202])
 def test_resend_identical_is_idempotent(name: str, client, poll_timeout: float) -> None:
-    """Re-sending an identical manifest returns 200 and the original result (R1)."""
+    """Re-sending an identical manifest returns 200 and the original result (R1).
+
+    The re-send repeats the exact manifest sent, as Harvester must: a fixture whose
+    https URIs were rebased is re-sent rebased.
+    """
     if name not in _done:
         pytest.skip(f"{name} didn't run or didn't pass")
-    manifest = load_manifest(name)
+    manifest = _sent[name]
     before = _wait_terminal(client, manifest["payload_id"], poll_timeout)
     resend = client.post("/payloads", json=manifest)
     # A re-send with different key order is still identical (equal as JSON values).

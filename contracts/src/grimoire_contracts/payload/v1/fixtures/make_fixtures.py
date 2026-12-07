@@ -4,7 +4,7 @@ Everything here is invented (D37: no publisher content in any repo). DOIs use th
 10.5555 test prefix; titles, authors and the journal are made up. Re-run after editing
 to regenerate; the output is deterministic:
 
-    python contracts/payload/v1/fixtures/make_fixtures.py [--check]
+    python contracts/src/grimoire_contracts/payload/v1/fixtures/make_fixtures.py [--check]
 
 --check validates every payload against manifest.schema.json (needs `jsonschema`) and
 fails if a payload meant to be valid is not, or one meant to be invalid is.

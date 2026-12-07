@@ -1,0 +1,57 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    # grimoire-contracts on its own, without Grimoire: what Harvester installs (D33).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install the package alone
+        run: pip install "./contracts[test]" pyyaml
+      - name: Package tests
+        run: pytest -q -p no:cacheprovider contracts/tests
+      - name: Fixtures regenerate identically and validate
+        run: |
+          python contracts/src/grimoire_contracts/payload/v1/fixtures/make_fixtures.py --check
+          git diff --exit-code -- contracts/
+      - name: Conformance suite, mock against mock
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=127.0.0.1" \
+            -addext "subjectAltName=IP:127.0.0.1" -keyout "$d/key.pem" -out "$d/cert.pem"
+          export SSL_CERT_FILE="$d/cert.pem"
+          python -m grimoire_contracts.mock files --port 8098 \
+            --certfile "$d/cert.pem" --keyfile "$d/key.pem" &
+          python -m grimoire_contracts.mock payload --port 8099 --pool-root "$d/pool" &
+          sleep 2
+          pytest -q -p no:cacheprovider contracts/conformance \
+            --target http://127.0.0.1:8099/api/ingest/v1 \
+            --pool-root "$d/pool" --files-base https://127.0.0.1:8098/files/ --poll-timeout 10
+
+  grimoire:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e ".[dev,ingest,eval]" -e ./contracts
+      - name: Lint (v2 code; v1 predates the current ruff rules and is cleaned up separately)
+        run: |
+          ruff check contracts src/grimoire/eval tests/test_eval_*.py
+          ruff format --check contracts src/grimoire/eval tests/test_eval_*.py
+      - name: Tests (ML-model tests need torch and are skipped here)
+        run: pytest -q --deselect tests/test_heavy_embed.py
