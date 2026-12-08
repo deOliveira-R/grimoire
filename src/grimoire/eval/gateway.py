@@ -28,6 +28,8 @@ FAMILIES = {
     "claude": os.environ.get("GRIMOIRE_EVAL_MODEL_CLAUDE", "claude-opus-5-5"),
 }
 TRANSIENT = {408, 429, 500, 502, 503, 504}
+# Network failures are transient too: a connection reset killed the first full E0 run.
+NETWORK_ERRORS = (ConnectionError, TimeoutError, urllib.error.URLError, OSError)
 
 
 class GatewayError(Exception):
@@ -89,8 +91,14 @@ def chat_json(
     url = base_url.rstrip("/") + "/chat/completions"
 
     repaired = 0
+    last_network_error = None
     for attempt in range(attempts + repairs):
-        status, raw = transport(url, json.dumps(body).encode(), headers, timeout)
+        try:
+            status, raw = transport(url, json.dumps(body).encode(), headers, timeout)
+        except NETWORK_ERRORS as e:
+            last_network_error = e
+            time.sleep(backoff * (attempt + 1))
+            continue
         if status in TRANSIENT:
             time.sleep(backoff * (attempt + 1))
             continue
@@ -108,4 +116,6 @@ def chat_json(
         if repaired >= repairs:
             raise GatewayError(f"{family}/{model}: output failed the schema {repaired + 1} times")
         repaired += 1
+    if last_network_error is not None:
+        raise GatewayError(f"{family}/{model}: network error: {last_network_error!r}")
     raise GatewayError(f"{family}/{model}: gave up after {attempts} attempts")

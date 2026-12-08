@@ -79,6 +79,35 @@ def test_retries_transient_http_errors():
     assert out == {"questions": ["x"]}
 
 
+def test_retries_network_errors_like_transient_statuses():
+    """A connection reset killed the first full run: network errors must be retried."""
+    calls = []
+
+    def flaky(url, body, headers, timeout):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ConnectionResetError(104, "Connection reset by peer")
+        if len(calls) == 2:
+            raise TimeoutError("timed out")
+        return 200, json.dumps(
+            {"choices": [{"message": {"content": '{"questions": []}'}, "finish_reason": "stop"}]}
+        ).encode()
+
+    out = chat_json(
+        "gpt", "s", "u", SCHEMA, base_url="https://g", key="k", transport=flaky, backoff=0
+    )
+    assert out == {"questions": []}
+    assert len(calls) == 3
+
+
+def test_gives_up_on_persistent_network_errors():
+    def down(url, body, headers, timeout):
+        raise ConnectionResetError(104, "reset")
+
+    with pytest.raises(GatewayError, match="network"):
+        chat_json("gpt", "s", "u", SCHEMA, base_url="https://g", key="k", transport=down, backoff=0)
+
+
 def test_does_not_retry_auth_errors():
     t = FakeTransport([(403, {"error": "model not available"})])
     with pytest.raises(GatewayError, match="403"):
