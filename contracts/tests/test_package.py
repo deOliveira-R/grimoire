@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -54,22 +56,71 @@ def test_pool_path_rejects_non_hashes(tmp_path, bad):
 
 
 def test_write_bytes_is_atomic_and_idempotent(tmp_path):
-    sha, path = pool.write_bytes(tmp_path, b"hello pool")
-    assert sha == hashlib.sha256(b"hello pool").hexdigest()
-    assert path.read_bytes() == b"hello pool"
-    assert pool.write_bytes(tmp_path, b"hello pool") == (sha, path)
+    stored = pool.write_bytes(tmp_path, b"hello pool")
+    assert stored.sha256 == hashlib.sha256(b"hello pool").hexdigest()
+    assert stored.size_bytes == len(b"hello pool")
+    assert stored.path.read_bytes() == b"hello pool"
+    assert pool.write_bytes(tmp_path, b"hello pool") == stored
     assert list((tmp_path / "tmp").iterdir()) == []
 
 
+def test_files_are_read_only_and_dirs_setgid(tmp_path):
+    """D52: 0444 files, setgid 2775 directories, regardless of the umask."""
+    old = os.umask(0o077)
+    try:
+        stored = pool.write_bytes(tmp_path, b"modes")
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(stored.path.stat().st_mode) == 0o444
+    for d in (stored.path.parent, stored.path.parent.parent, tmp_path / "tmp"):
+        assert stat.S_IMODE(d.stat().st_mode) == 0o2775, d
+
+
+def test_hash_is_of_the_bytes_on_disk(tmp_path, monkeypatch):
+    """The name comes from what reached the disk, not from the bytes in memory."""
+    real_open = Path.open
+
+    def corrupting_open(self, mode="r", *a, **kw):
+        fh = real_open(self, mode, *a, **kw)
+        if "w" in mode and self.parent.name == "tmp":
+            write = fh.write
+            fh.write = lambda data: write(bytes(data).replace(b"good", b"evil"))
+        return fh
+
+    monkeypatch.setattr(Path, "open", corrupting_open)
+    stored = pool.write_bytes(tmp_path, b"good bytes")
+    assert stored.sha256 == hashlib.sha256(b"evil bytes").hexdigest()
+    assert stored.path.read_bytes() == b"evil bytes"
+
+
+def test_failed_write_leaves_no_temporary_file(tmp_path):
+    def boom(fh):
+        fh.write(b"partial")
+        raise OSError("disk full")
+
+    with pytest.raises(OSError, match="disk full"):
+        pool._write(tmp_path, boom)
+    assert list((tmp_path / "tmp").iterdir()) == []
+
+
+def test_copy_in_streams_a_file_and_leaves_the_source(tmp_path):
+    src = tmp_path / "src.bin"
+    src.write_bytes(b"x" * (3 * 1024 * 1024 + 7))  # several read blocks
+    stored = pool.copy_in(tmp_path / "pool", src)
+    assert stored.sha256 == hashlib.sha256(src.read_bytes()).hexdigest()
+    assert src.exists()
+    assert stored == pool.write_bytes(tmp_path / "pool", src.read_bytes())
+
+
 def test_verify_catches_size_and_hash(tmp_path):
-    sha, path = pool.write_bytes(tmp_path, b"twelve bytes")
-    assert pool.verify(tmp_path, sha, 12) == path
+    stored = pool.write_bytes(tmp_path, b"twelve bytes")
+    assert pool.verify(tmp_path, stored.sha256, 12) == stored.path
     with pytest.raises(pool.PoolError, match="size"):
-        pool.verify(tmp_path, sha, 13)
-    path.chmod(0o644)
-    path.write_bytes(b"tampered ...")
+        pool.verify(tmp_path, stored.sha256, 13)
+    stored.path.chmod(0o644)
+    stored.path.write_bytes(b"tampered ...")
     with pytest.raises(pool.PoolError, match="hash"):
-        pool.verify(tmp_path, sha)
+        pool.verify(tmp_path, stored.sha256)
     with pytest.raises(pool.PoolError, match="not in pool"):
         pool.verify(tmp_path, "0" * 64)
 
