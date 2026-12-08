@@ -151,11 +151,12 @@ Each contract is a versioned spec with fixtures, a mock of the other side and a 
 
 New rows go on top. A decision changes only by a new row that supersedes it.
 
-- D1–D20 date from 2026-10-14, D21–D27 from 2026-10-20, and D28–D56 from 2026-11-17 to 2026-12-05.
+- D1–D20 date from 2026-10-14, D21–D27 from 2026-10-20, and D28–D57 from 2026-11-17 to 2026-12-08.
 - **Settled** means Rodrigo has agreed. **Proposed** means the plan argues for it and it awaits his explicit yes.
 
 | # | Decision | Why | Status |
 | --- | --- | --- | --- |
+| D57 | E0's questions are written without a human writing step: a dynamic workflow of sub-agents role-plays researchers (role × expertise × question style) across three model families (Claude, GPT, Grok) via the site gateway, plus citing sentences from the corpus. No family grades its own questions. Rodrigo reviews one representative sample. Real user queries become a second layer once Grimoire is live | scales without a human in the middle; three families give a spread of wording and perspective, and their disagreements are worth knowing; Fable isn't available on the gateway (403) | Settled |
 | D56 | **Licences are metadata, never a gate.** TDM terms are agreed with the publishers by the site's research library. Grimoire records each file's `license_id` and shows it, but never uses it to decide what a user may see, download or use, and gives no legal advice; users are bound by the research library's terms and take questions there. Missing or incomplete metadata, the licence included, never blocks ingest or display: the content is stored and the gap flagged in a report. D37 (internal use only) and D39 (model origins) stay: they are institutional policy, not licence mediation. Narrows D14 | the library owns the terms; gating duplicates its role and gets in users' way | Settled |
 | D55 | **C1 v1 additions agreed in the H1 draft.** (a) A new record outcome, `attached`: a correction, retraction or withdrawal notice applied to its target (not `merged`, which is a duplicate work joining an item); D30's ledger gains it. (b) `xml_kind` gains `none`: fetched, and the publisher had no XML (D50). (c) `source.license_id` is optional on every channel; a publisher record without one is stored and flagged metadata-incomplete, never rejected (D56). (d) A too-large payload is `413 payload_too_large`, checked before the schema. (e) Error code `not_found` for `404`. (f) The manifest schema is closed: unknown fields give `422`; additions come as a manifest minor version | found while drafting the schema, fixtures and OpenAPI; each is tested by a fixture or the conformance suite | Settled |
 | D54 | **Supersedes D23's role and handoff wording.** Roles: `harvester-grimoire` runs inside the enclave beside Grimoire and is the only role with pool and Postgres access; `harvester-dmz` is optional and runs outside, for parties who push to us. harvester-grimoire always pulls from the DMZ (rsync or SFTP over SSH). DMZ back end is one of: (i) harvester-dmz with notify; (ii) harvester-dmz, poll only; (iii) a bare SFTP drop, poll only, with completeness from a done-marker agreed with the sender ("unchanged for N minutes" is a logged fallback); harvester-grimoire needs write access on the drop to remove verified packages. The DMZ never sees the pool and holds publisher content only until harvester-grimoire has verified and fetched it (invariant 14, D37). Publishers we can pull from directly need no DMZ. NAS: no Harvester | a DMZ is needed only when someone pushes to us; a bare SFTP server is often what a site can offer | Settled |
@@ -866,15 +867,16 @@ The retrieval design is open (D40). Each experiment compares against the current
 - **Full GraphRAG indexing.** A non-goal.
 - **Query rewriting (HyDE, reasoning rewrites).** Up to +12 nDCG on reasoning-heavy questions, at one LLM call. Left to the client, through MCP.
 
-**E0 · domain eval set:**
-- **Queries:** 300–500 in all.
-  - Citing sentences from the corpus, with the cited paper as the answer.
-  - LLM-drafted questions from real sections, reviewed by Rodrigo.
-  - v1's 20 oracle queries (#3).
-  - About 50 hand-written queries on exact terms: nuclides, codes, facilities, benchmarks.
-  - A paraphrased subset with no word overlap with the answer.
-- **Corpus:** the three target journals plus the personal library. The personal-library part lives only on the NAS, and the institutional part only inside the institution (D37).
-- **Labels:** pool the top 50 from every system variant, label with an LLM on a 0–3 scale (UMBRELA-style), and hand-check ~100 judgments to measure agreement.
+**E0 · domain eval set (D57):**
+- **Queries, no human writing step.** Rodrigo reviews one representative sample before labelling, and is otherwise out of the loop, so the method scales.
+  - **Persona questions** from a dynamic workflow of sub-agents role-playing researchers. Personas combine a role (reactor physicist, thermal-hydraulics engineer, materials scientist, safety analyst, fuel-cycle and waste specialist, regulator, code developer, experimentalist), an expertise level (graduate student, practising engineer, senior expert) and a question style (fact lookup, method comparison, dataset or benchmark search, topic review). Each writes questions at three levels of obscurity (common, specialist, edge-case) plus a reworded version of each that shares no technical terms with the original.
+  - **Three model families write and grade:** Claude (Opus 5.5), GPT (GPT-5.6) and Grok (Grok 4.6), all through the site gateway. A question is never graded by the family that wrote it. Where families write different questions on the same topic, or grade the same results differently, that's recorded as a finding in itself.
+  - **Personas see a topic, not the passage that answers it**: a topic area and a few paper titles. The answers are found afterwards by pooled retrieval and grading, so questions don't copy their answer's wording. A word-overlap check (plain code) flags any that do.
+  - **Citing sentences** from the corpus (no LLM): the sentence is the query and the cited paper the answer. The 2026-12-08 build has 139,007 that cite a paper inside the corpus.
+  - **v1's 20 oracle queries** (#3).
+- **Corpus:** build `e0-corpus-2026-12-08`: 28,420 structured papers from the three target journals, 1,321,535 passages. It lives only inside the institution (D37). The personal library joins later, on the NAS.
+- **Labels:** pool the top 50 from every system variant (BM25, `text-embedding-3-large`, Granite R2, EmbeddingGemma), grade 0–3 (UMBRELA-style) by a family that didn't write the question, and grade a sample by all three families to measure agreement.
+- **Review:** Rodrigo reads one representative sample, chosen after measuring the set's spread across roles, expertise, obscurity, journals and decades.
 - **Splits:**
   - by paper, with citing and cited papers on the same side;
   - a held-out test split that's never tuned on;
@@ -885,6 +887,7 @@ The retrieval design is open (D40). Each experiment compares against the current
   - latency p50 and p95;
   - 95% confidence intervals, by bootstrap over queries;
   - SciFact and SCIDOCS as public regression checks.
+- **Later layer, not now: real user queries.** Once Grimoire is live, queries users send are stored and become a second eval layer; they show what people actually want. They are likely biased toward current events, while persona questions are largely timeless, so the eval must be able to compare questions over time. Designed when there are users.
 
 **E1 · embedder shortlist.** All are non-Chinese in origin, including their base models. Licences were checked on 2026-12-03, and non-commercial ones are acceptable (D39). Download requests list pinned revisions.
 
@@ -1034,6 +1037,7 @@ The 15,547-item personal library moves from SQLite to Postgres once, on the NAS.
 - [ ] Can each target site's Postgres run pgvector and pg_search? (S0 answers it for the NAS.)
 - [ ] Q11: what margin must `curated` beat `filtered` by? Set after E2, from the measured spread.
 - [ ] Where are the earlier cartography-RAG notes?
+- [ ] **What the researcher should be asking but isn't** (Rodrigo, 2026-12-08). A research assistant that points out the question behind the question, an overlooked method or a missing piece of evidence, is valuable, but it's probably not the RAG's job. Keep in mind for the query layer (beyond C2), and possibly for `curated` mode or the cartography layer, where map regions near a query could surface what it misses.
 - [ ] For the institutional server, a GPU in the request path or not? It decides whether L3 runs on CPU and how large the reranker can be. Answered by E2 and E7 latency.
 
 ## R3 · Model ports
